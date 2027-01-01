@@ -36,6 +36,10 @@ target_sources(BoratoWave PRIVATE Source/PluginProcessor.cpp Source/PluginEditor
     Source/Library/borato_preset_search.cpp Source/FactoryPresets.cpp)
 target_compile_definitions(BoratoWave PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 
+# The Standalone opens MIDI inputs by itself, which JUCE's default desktop app does not do.
+target_sources(BoratoWave_Standalone PRIVATE Source/Standalone/StandaloneApp.cpp)
+target_compile_definitions(BoratoWave_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+
 # Match Borato Morphium: use JUCE's bundled ASIO headers on Windows.
 # PUBLIC keeps the shared audio-device module and Standalone wrapper consistent.
 if(WIN32)
@@ -113,7 +117,12 @@ if(BORATOWAVE_BUILD_TESTS)
     target_include_directories(test_spectral PRIVATE Source)
     target_link_libraries(test_spectral PRIVATE BoratoWave juce::juce_audio_utils juce::juce_dsp)
 
-    foreach(test_name IN ITEMS wavetable interface sources modulation effects presets atelier voices sample table_editor history tuned_import spectral)
+    juce_add_console_app(test_performance)
+    target_sources(test_performance PRIVATE tests/test_performance.cpp)
+    target_include_directories(test_performance PRIVATE Source)
+    target_link_libraries(test_performance PRIVATE BoratoWave juce::juce_audio_utils juce::juce_dsp)
+
+    foreach(test_name IN ITEMS wavetable interface sources modulation effects presets atelier voices sample table_editor history tuned_import spectral performance)
         add_test(NAME ${test_name} COMMAND $<TARGET_FILE:test_${test_name}>)
         set_tests_properties(${test_name} PROPERTIES TIMEOUT 1800)
     endforeach()
