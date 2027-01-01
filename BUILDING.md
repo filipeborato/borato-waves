@@ -34,11 +34,11 @@ Exactly two workflows:
 - `ci.yml`: PRs to main/master; Ubuntu 24.04 Release VST3 compilation only. No artifacts. A newer commit cancels the previous run for that PR.
 - `build-release-artifacts.yml`: only pushed `v*` tags; Windows x64, Linux x64, macOS arm64 and Intel Release builds, plus the complete Debug test suite on Ubuntu/Xvfb. The platform build matrix starts only after those tests pass, avoiding expensive builds when the Linux gate fails. No CPU benchmark gate on shared runners.
 
-Release tags must exactly match `v` plus the version in `project(BoratoWave VERSION ...)`. A mismatch fails before builds start. Change that version deliberately for a new release, commit the intended source, then create and push its tag, for example for version 0.1.0:
+Release tags must exactly match `v` plus the version in `project(BoratoWave VERSION ...)`. A mismatch fails before builds start. Change that version deliberately for a new release, commit the intended source, then create and push its tag, for example for version 0.1.1:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 A GitHub remote and Actions enabled on that repository are prerequisites. Do not reuse a release tag for different source. The workflow uses GITHUB_TOKEN; only the final release job has contents:write permission.

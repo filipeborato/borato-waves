@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+static constexpr const char* kVibratoId = "modWheelVibrato";
+
 static juce::AudioProcessorValueTreeState::ParameterLayout createLayout ()
 {
     using P = juce::AudioParameterFloat;
@@ -198,6 +200,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout ()
     continuous ("spectralFilterShift", "Spectral Filter Shift", -24, 24, 0);
     choice ("spectralFilterOrder", { "Pre", "Post" }, 0);
     continuous ("spectralMix", "Spectral Mix", 0, 1, 1);
+    l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "bendUp", 1 }, "Bend Range Up", 0, 24, 2));
+    l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "bendDown", 1 }, "Bend Range Down", 0, 24, 2));
+    continuous (kVibratoId, "Mod Wheel Vibrato", 0, 100, 50);
     return l;
 }
 
@@ -213,7 +218,7 @@ void WaveVoice::prepare (double sampleRate, int blockSize)
     residualLength = swapLength = juce::jmax (1, juce::roundToInt (sampleRate * 0.005));
     residualLeft = 0; lastOut = residual = {};
     for (auto& f : filters) f.reset ();
-    for (auto* smoother : { &cutoff, &resonance, &subAmplitude, &subPitch, &noiseAmplitude, &bend, &subEnabled, &noiseEnabled, &cutoff2, &resonance2, &filter2Enabled, &fmDepth,
+    for (auto* smoother : { &cutoff, &resonance, &subAmplitude, &subPitch, &noiseAmplitude, &bend, &modWheel, &vibratoDepth, &subEnabled, &noiseEnabled, &cutoff2, &resonance2, &filter2Enabled, &fmDepth,
                            &sampleAmplitude, &sampleEnabled, &samplePitch, &samplePan, &granularMix, &grainDensity, &grainSize, &grainPosition, &grainScan, &grainSpread, &grainPitch,
                            &spectralMix, &spectralPosition, &spectralSpeed, &spectralPitch })
         smoother->reset (sampleRate, 0.02);
@@ -240,6 +245,10 @@ void WaveVoice::updateTargets (bool reset)
         if (reset) value.setCurrentAndTargetValue (target);
         else value.setTargetValue (target);
     };
+    const float wheel = params.performance->bend.load (std::memory_order_relaxed), mod = params.performance->mod.load (std::memory_order_relaxed);
+    set (bend, wheel * (wheel >= 0 ? params.bendUp : params.bendDown)->load ());
+    set (modWheel, mod);
+    set (vibratoDepth, mod * params.vibrato->load () * .01f);
     set (cutoff, clampCutoff (params.cutoff->load ()));
     set (resonance, params.reso->load ());
     set (cutoff2, clampCutoff (params.cutoff2->load ()));
@@ -300,13 +309,7 @@ void WaveVoice::updateTargets (bool reset)
     set (noiseEnabled, params.noiseOn->load () >= .5f ? 1.0f : 0.0f);
 }
 
-void WaveVoice::pitchWheelMoved (int value)
-{
-    const int delta = juce::jlimit (0, 16383, value) - 8192;
-    bend.setTargetValue (2.0f * (float) delta / (delta >= 0 ? 8191.0f : 8192.0f));
-}
-
-void WaveVoice::startNote (int note, float vel, juce::SynthesiserSound*, int wheel)
+void WaveVoice::startNote (int note, float vel, juce::SynthesiserSound*, int)
 {
     if (getSampleRate () <= 0.0)
     {
@@ -320,12 +323,10 @@ void WaveVoice::startNote (int note, float vel, juce::SynthesiserSound*, int whe
     notePhase = {};
     modulation.latestVoice.store (voiceId, std::memory_order_relaxed);
     cachedSubPitch = 10000;
-    subPhase = 0;
+    subPhase = vibratoPhase = 0;
     // Each voice owns its PRNG. Advance it rather than reseeding every note.
     noiseState ^= (uint32_t) (note + 1) * 2654435761u;
     if (noiseState == 0) noiseState = 1;
-    pitchWheelMoved (wheel);
-    bend.setCurrentAndTargetValue (bend.getTargetValue ());
     updateTargets (true);
     updateModulation (true);
     sampleTrigger = params.playback->current;
@@ -601,7 +602,7 @@ void WaveVoice::renderNextBlock (juce::AudioBuffer<float>& out, int start, int n
     for (int i = 0; i < num; ++i)
     {
         const float envelopeValue = adsr.getNextSample ();
-        std::array<float, bw::kSources> values { 0, 0, 0, 0, 0, 0, 0, envelopeValue, velocity, env2.getNextSample () };
+        std::array<float, bw::kSources> values { 0, 0, 0, 0, 0, 0, 0, envelopeValue, velocity, env2.getNextSample (), modWheel.getNextValue () };
         for (size_t l = 0; l < 2; ++l)
         {
             const bool noteMode = noteModes[l];
@@ -654,7 +655,10 @@ void WaveVoice::renderNextBlock (juce::AudioBuffer<float>& out, int start, int n
         if (hz != cachedCutoff || q != cachedResonance) { cachedCutoff = hz; cachedResonance = q; filters[0].set (hz, q, sampleRate); }
         const float hz2 = clampCutoff (effective (16, cutoff2.getNextValue ())), q2 = effective (17, resonance2.getNextValue ());
         if (hz2 != cachedCutoff2 || q2 != cachedResonance2) { cachedCutoff2 = hz2; cachedResonance2 = q2; filters[1].set (hz2, q2, sampleRate); }
-        const float pitchBend = bend.getNextValue () + glideOffset.getNextValue ();
+        float pitchBend = bend.getNextValue () + glideOffset.getNextValue ();
+        if (const float depth = vibratoDepth.getNextValue (); depth != 0)
+            pitchBend += depth * (float) std::sin (vibratoPhase * juce::MathConstants<double>::twoPi);
+        vibratoPhase += bw::kVibratoHz / sampleRate; vibratoPhase -= std::floor (vibratoPhase);
         // Buses: Filter 1, Filter 2, Direct.
         std::array<float, 3> busL {}, busR {};
         // B renders first: its raw signal (before level and on/off) phase-modulates A, so B can be a silent modulator.
@@ -850,6 +854,8 @@ WaveProcessor::WaveProcessor ()
     sampleModeParameter = apvts.getParameter ("sampleMode");
     sampleModeIndex = sampleModeParameter->getParameterIndex ();
     params.playback = &samplePlayback;
+    params.performance = &performance;
+    params.bendUp = p ("bendUp"); params.bendDown = p ("bendDown"); params.vibrato = p (kVibratoId);
     synth.sampleContext = &params;
     samplePlayback.reset ();
     effectParams = { p ("distOn"), p ("distMode"), p ("distDrive"), p ("distMix"),
@@ -950,6 +956,13 @@ void WaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear ();
+    for (const auto metadata : midi)
+        if (metadata.numBytes <= 3 && metadata.data[0] >= 0x80 && metadata.data[0] < 0xf0)
+        {
+            uint32_t packed = metadata.data[0];
+            for (int i = 1; i < metadata.numBytes; ++i) packed |= (uint32_t) metadata.data[i] << (8 * i);
+            performance.lastMidi.store (packed, std::memory_order_relaxed);
+        }
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples (), true);
     if (curveExchange.consume (modulation.curves))
         ++modulation.curveGeneration;
@@ -989,6 +1002,7 @@ void WaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         freePhases[l] -= std::floor (freePhases[l]);
     }
     synth.setMode (juce::roundToInt (voiceMode->load ()), glideTime->load ());
+    float modWheel = performance.mod.load (std::memory_order_relaxed); // as the block starts
     synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples ());
     // Once no voice reads an older user table or sample, the replaced ones can be freed.
     auto allVoices = [this] (auto&& settled)
@@ -1013,17 +1027,41 @@ void WaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     activeGrains.store (grainCount, std::memory_order_relaxed);
     grainPoolSaturated.store (saturated, std::memory_order_relaxed);
     if (grainCount == 0) grainDisplay.count.store (0, std::memory_order_relaxed);
-    // Global FX destinations take macro sources only; per-voice sources have no single value here.
+    // Global FX destinations take macros and the mod wheel only; per-voice sources have no single value here.
     std::array<float, 3> fxOffsets {};
-    for (const auto& route : modulation.routes)
+    bool wheelRouted = false;
+    auto updateOffsets = [&]
     {
-        const int source = juce::roundToInt (route.source->load ()), destination = juce::roundToInt (route.destination->load ());
-        if (route.enabled->load () < .5f || source < 3 || source > 6 || destination < bw::kFirstGlobalDestination
-            || destination >= bw::kFirstGlobalDestination + bw::kGlobalDestinations) continue;
-        const float value = modulation.macros[(size_t) (source - 3)]->load ();
-        fxOffsets[(size_t) (destination - bw::kFirstGlobalDestination)] += route.amount->load () * (route.bipolar->load () >= .5f ? value * 2 - 1 : value);
-    }
-    effects.process (buffer, effectParams, bpm, fxOffsets);
+        fxOffsets = {};
+        for (const auto& route : modulation.routes)
+        {
+            const int source = juce::roundToInt (route.source->load ()), destination = juce::roundToInt (route.destination->load ());
+            if (route.enabled->load () < .5f || source < 3 || (source > 6 && source != bw::kModWheelSource) || destination < bw::kFirstGlobalDestination
+                || destination >= bw::kFirstGlobalDestination + bw::kGlobalDestinations) continue;
+            const float value = source == bw::kModWheelSource ? modWheel : modulation.macros[(size_t) (source - 3)]->load ();
+            fxOffsets[(size_t) (destination - bw::kFirstGlobalDestination)] += route.amount->load () * (route.bipolar->load () >= .5f ? value * 2 - 1 : value);
+            wheelRouted |= source == bw::kModWheelSource;
+        }
+    };
+    updateOffsets ();
+    int done = 0;
+    auto processTo = [&] (int end)
+    {
+        if (end <= done) return;
+        juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers (), buffer.getNumChannels (), done, end - done);
+        effects.process (part, effectParams, bpm, fxOffsets);
+        done = end;
+    };
+    // A routed mod wheel reaches the effects at the sample where it moved, whatever the block size.
+    if (wheelRouted)
+        for (const auto metadata : midi)
+            if (metadata.numBytes == 3 && (metadata.data[0] & 0xf0) == 0xb0 && (metadata.data[1] == 1 || metadata.data[1] == 121))
+            {
+                processTo (metadata.samplePosition);
+                modWheel = metadata.data[1] == 1 ? (float) metadata.data[2] / 127.0f : 0.0f;
+                updateOffsets ();
+            }
+    processTo (buffer.getNumSamples ());
     gain.setTargetValue (juce::Decibels::decibelsToGain (gainDb->load ()));
     gain.applyGain (buffer, buffer.getNumSamples ());
     static_assert (std::atomic<float>::is_always_lock_free);
@@ -1091,6 +1129,24 @@ void WaveSynth::handleSustainPedal (int channel, bool isDown)
     if (mode != poly && ! isDown && heldCount == 0 && gate) release (0, true);
 }
 
+void WaveSynth::handlePitchWheel (int, int value)
+{
+    const int delta = juce::jlimit (0, 16383, value) - 8192;
+    sampleContext->performance->bend.store ((float) delta / (delta >= 0 ? 8191.0f : 8192.0f), std::memory_order_relaxed);
+}
+
+void WaveSynth::handleController (int channel, int controller, int value)
+{
+    Synthesiser::handleController (channel, controller, value); // pedals
+    auto& wheels = *sampleContext->performance;
+    if (controller == 1) wheels.mod.store ((float) value / 127.0f, std::memory_order_relaxed);
+    if (controller == 121) // reset all controllers
+    {
+        wheels.bend.store (0, std::memory_order_relaxed);
+        wheels.mod.store (0, std::memory_order_relaxed);
+    }
+}
+
 void WaveSynth::play (int channel, int note)
 {
     if (sampleContext && sampleContext->playback) sampleContext->playback->current = heldTriggers[(size_t) note];
@@ -1117,6 +1173,24 @@ void WaveSynth::forget (int note)
 {
     const auto end = held.begin () + heldCount;
     heldCount = (int) (std::remove (held.begin (), end, note) - held.begin ());
+}
+
+juce::String WaveProcessor::lastMidiText () const
+{
+    const auto packed = performance.lastMidi.load (std::memory_order_relaxed);
+    if (packed == 0) return {};
+    const int status = (int) (packed & 0xf0), a = (int) (packed >> 8 & 0x7f), b = (int) (packed >> 16 & 0x7f);
+    const juce::String channel = " / ch " + juce::String ((int) (packed & 0x0f) + 1) + " / ";
+    switch (status)
+    {
+        case 0x80: return "Note off" + channel + juce::MidiMessage::getMidiNoteName (a, true, true, 4);
+        case 0x90: return (b > 0 ? "Note on" : "Note off") + channel + juce::MidiMessage::getMidiNoteName (a, true, true, 4) + " / " + juce::String (b);
+        case 0xa0: return "Poly aftertouch" + channel + juce::String (b);
+        case 0xb0: return "CC " + juce::String (a) + channel + juce::String (b);
+        case 0xc0: return "Program" + channel + juce::String (a);
+        case 0xd0: return "Aftertouch" + channel + juce::String (a);
+        default: { const int bend = (b << 7 | a) - 8192; return "Pitch bend" + channel + (bend > 0 ? "+" : "") + juce::String (bend); }
+    }
 }
 
 juce::AudioProcessorEditor* WaveProcessor::createEditor () { return new WaveEditor (*this); }
@@ -2257,7 +2331,8 @@ bool WaveProcessor::restoreState (const juce::XmlElement& xml)
             if (! state.getChildWithProperty ("id", ranged->paramID).isValid ())
             {
                 juce::ValueTree value ("PARAM"); value.setProperty ("id", ranged->paramID, nullptr);
-                value.setProperty ("value", ranged->convertFrom0to1 (ranged->getDefaultValue ()), nullptr); state.addChild (value, -1, nullptr);
+                // Recorded CC1 was silent before the vibrato existed, so older states keep it off.
+                value.setProperty ("value", ranged->paramID == kVibratoId ? 0.0f : ranged->convertFrom0to1 (ranged->getDefaultValue ()), nullptr); state.addChild (value, -1, nullptr);
             }
     const auto extra = state.getChildWithName ("MODULATION");
     {

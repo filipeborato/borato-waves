@@ -183,6 +183,63 @@ static void testModulationUI (WaveProcessor& processor, WaveEditor& editor, cons
     assert (value ("oscAUnison") == 4 && value ("oscBUnison") == 4 && value ("mod1Enabled") == 1);
     if (capture) snapshot (editor, images, "modulation-unison");
 }
+static void testWheels()
+{
+    WaveProcessor processor;
+    processor.prepareToPlay (48000, 256);
+    WaveEditor editor (processor);
+    auto& wheels = processor.performance;
+    auto value = [&] (const char* id) { return processor.apvts.getRawParameterValue (id)->load(); };
+    auto* pitch = findControl (editor, "Pitch wheel"); auto* mod = findControl (editor, "Mod wheel");
+    assert (pitch != nullptr && mod != nullptr);
+    auto drag = [] (Component& c, float dy)
+    {
+        const auto down = mouseEvent (c, 10, 30);
+        c.mouseDown (down); c.mouseDrag (down.withNewPosition (Point<float> (10, 30 + dy)));
+    };
+    assert (! pitch->getMouseClickGrabsKeyboardFocus() && pitch->getWantsKeyboardFocus());
+    drag (*pitch, -200); assert (wheels.bend == 1);
+    pitch->mouseUp (mouseEvent (*pitch, 10, 30)); assert (wheels.bend == 0);
+    drag (*pitch, 200); assert (wheels.bend == -1);
+    pitch->focusLost (Component::focusChangedDirectly); assert (wheels.bend == 0);
+    drag (*mod, -200); mod->mouseUp (mouseEvent (*mod, 10, 30)); assert (wheels.mod == 1);
+    mod->keyPressed (KeyPress (KeyPress::homeKey)); assert (wheels.mod == 0);
+    pitch->keyPressed (KeyPress (KeyPress::upKey)); assert (wheels.bend > 0);
+    pitch->keyStateChanged (false); assert (wheels.bend == 0);
+
+    // A screen wheel bends a note clicked on the screen; the hardware wheel moves the screen one.
+    AudioBuffer<float> audio (2, 256); MidiBuffer midi;
+    midi.addEvent (MidiMessage::controllerEvent (3, 1, 127), 0); processor.processBlock (audio, midi);
+    const auto handler = dynamic_cast<bw::ui::Wheel&> (*mod).createAccessibilityHandler();
+    auto* range = handler->getValueInterface();
+    assert (range != nullptr && range->getCurrentValue() == 1);
+    drag (*mod, 200); assert (wheels.mod == 0); // the last move wins
+    mod->mouseUp (mouseEvent (*mod, 10, 30));
+
+    // Range: whole semitones from the keyboard, one undo step each.
+    findControl (editor, "ABOUT")->keyPressed (KeyPress (KeyPress::returnKey));
+    auto* up = findControl (editor, "BEND UP"); assert (up != nullptr && up->isVisible());
+    up->keyPressed (KeyPress (KeyPress::upKey)); assert (value ("bendUp") == 3);
+    assert (processor.undo() && value ("bendUp") == 2);
+    MouseWheelDetails scroll {}; scroll.deltaY = 1;
+    up->mouseWheelMove (mouseEvent (*up, 10, 10), scroll); assert (value ("bendUp") == 3);
+    assert (processor.undo() && value ("bendUp") == 2);
+
+    // Dropping the mod wheel handle creates a route, also on a global effect, and leaves the vibrato alone.
+    findControl (editor, "SYNTH")->keyPressed (KeyPress (KeyPress::returnKey));
+    DragAndDropTarget::SourceDetails drop (var ("mod-source:10"), findControl (editor, "DRAG MOD WHEEL"), { 20, 8 });
+    int route = 1;
+    for (const char* title : { "CUTOFF", "REVERB MIX" })
+    {
+        auto* dial = dynamic_cast<bw::ui::Dial*> (findControl (editor, title));
+        assert (dial->isInterestedInDragSource (drop));
+        dial->itemDropped (drop);
+        assert (value (("mod" + String (route) + "Source").toRawUTF8()) == 10 && value (("mod" + String (route) + "Bipolar").toRawUTF8()) == 0);
+        ++route;
+    }
+    assert (value ("mod1Destination") == 12 && value ("mod2Destination") == 20 && value ("modWheelVibrato") == 50);
+    assert (processor.undo() && value ("mod2Enabled") == 0);
+}
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
@@ -204,6 +261,7 @@ int main (int argc, char** argv)
         assert (hasAsio);
     }
    #endif
+    testWheels();
     WaveProcessor processor;
     processor.prepareToPlay (48000, 256);
     WaveEditor editor (processor);
@@ -292,7 +350,7 @@ int main (int argc, char** argv)
     findControl (editor, "Init / Pure wave    /    INIT")->keyPressed (KeyPress (KeyPress::returnKey));
 
     // Exercise every page and factory patch through the same keyboard actions as users.
-    for (const char* title : { "SYNTH", "EFFECTS", "MATRIX", "EDITOR", "SAMPLE", "ABOUT  0.1" })
+    for (const char* title : { "SYNTH", "EFFECTS", "MATRIX", "EDITOR", "SAMPLE", "ABOUT" })
     {
         auto* tab = findControl (editor, title);
         assert (tab != nullptr && tab->keyPressed (KeyPress (KeyPress::returnKey)));
