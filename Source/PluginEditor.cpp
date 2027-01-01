@@ -48,7 +48,7 @@ public:
         {
             borato::PresetInfo info;
             info.name = presets[(size_t) i].name; info.category = presets[(size_t) i].category; info.author = "Borato";
-            info.description = presets[(size_t) i].description; info.tags = StringArray::fromTokens (presets[(size_t) i].tags, false);
+            info.description = String (presets[(size_t) i].description) + "\nMod wheel: " + presets[(size_t) i].modWheel + "."; info.tags = StringArray::fromTokens (presets[(size_t) i].tags, false);
             add (info, i);
         }
         factoryCount = (int) entries.size();

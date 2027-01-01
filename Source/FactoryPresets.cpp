@@ -1,11 +1,12 @@
 #include "FactoryPresets.h"
+#include <string_view>
 
 namespace bw
 {
 namespace
 {
 // Matrix source and destination indices (see Modulation.h).
-enum Source { lfo1 = 1, lfo2, m1, m2, m3, m4, env1, vel, env2 };
+enum Source { lfo1 = 1, lfo2, m1, m2, m3, m4, env1, vel, env2, wheel };
 enum Destination { aPos, aLevel, aPan, aPitch, aDetune, aSpread, bPos, bLevel, bPan, bPitch, bDetune, bSpread,
                    cutoff, reso, subLevel, noiseLevel, cutoff2, reso2, fxDrive, fxDelay, fxReverb, aWarp, bWarp, fm,
                    sampleLevel, samplePan, samplePitch, grainPos, grainSz, grainDens, grainTune,
@@ -471,11 +472,103 @@ FactoryPreset atelierEngine (const char* name, const char* category, const char*
     p.sample = atelierSource (source);
     return p;
 }
+
+// What the mod wheel does in each preset: vibrato (depth in cents) where the sound is sustained and melodic, a
+// change of timbre elsewhere. Kept in one table so the whole bank can be judged at a glance.
+std::vector<FactoryPreset> withModWheel (std::vector<FactoryPreset> presets)
+{
+    struct Wheel { const char* preset; const char* text; float vibrato; Routes routes; };
+    static const std::vector<Wheel> wheels {
+        { "Init / Pure wave", "Vibrato", 50, {} },
+        { "Glass current", "Opens the glass harmonics", 0, { { wheel, aPos, .35f } } },
+        { "Slow coastline", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Undertow", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Copper wire", "Vibrato", 35, {} },
+        { "Rubber Floor", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Reese Current", "Opens the filter", 0, { { wheel, cutoff, .28f } } },
+        { "Acid Wire", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Wobble Engine", "Adds growl", 0, { { wheel, aPos, .4f }, { wheel, cutoff, .15f } } },
+        { "Sub Pressure", "Adds drive", 0, { { wheel, fxDrive, .3f } } },
+        { "Fold Bass", "Folds harder", 0, { { wheel, fxDrive, .35f } } },
+        { "Pulse Pump", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Low Glass", "Brings up the bell harmonics", 0, { { wheel, aPos, .35f } } },
+        { "Supernova Saw", "Vibrato with more echo", 25, { { wheel, fxDelay, .2f } } },
+        { "Pulse Runner", "Vibrato", 35, {} },
+        { "Formant Talker", "Moves the vowel, with light vibrato", 20, { { wheel, aPos, .3f } } },
+        { "Sync Bite", "Bends the phase further, with light vibrato", 20, { { wheel, aPos, .3f } } },
+        { "Square Hero", "Deeper vibrato", 45, {} },
+        { "Bitter Lead", "Vibrato", 35, {} },
+        { "Glacier Hall", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Dust Choir", "Opens the vowel", 0, { { wheel, cutoff, .25f } } },
+        { "Warm Blanket", "Opens the filter", 0, { { wheel, cutoff, .28f } } },
+        { "Night Drift", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Aurora Strings", "Vibrato", 25, {} },
+        { "Hollow Cathedral", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Kalimba Drop", "Brightens the strike", 0, { { wheel, cutoff, .3f } } },
+        { "Paper Pluck", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Marimba Grain", "Adds the upper bar", 0, { { wheel, bLevel, .25f } } },
+        { "Digital Rain", "Adds echo", 0, { { wheel, fxDelay, .35f } } },
+        { "Harp Mist", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Velvet EP", "Adds the tine", 0, { { wheel, bLevel, .25f } } },
+        { "Crystal Bells", "Opens the bell harmonics", 0, { { wheel, aPos, .35f } } },
+        { "Toy Organ", "Vibrato, like a rotary speaker", 30, {} },
+        { "Mallet Hall", "Adds the upper strike", 0, { { wheel, bLevel, .3f } } },
+        { "Soft Clav", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Brass Section", "Swells the filter, with light vibrato", 15, { { wheel, cutoff, .15f } } },
+        { "Chord Stab", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Retro Poly", "Opens the filter", 0, { { wheel, cutoff, .2f } } },
+        { "Neon Sweep", "Moves the notch", 0, { { wheel, cutoff2, .4f } } },
+        { "Metal Grid", "Adds drive", 0, { { wheel, fxDrive, .4f } } },
+        { "Gate Arp", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Sequence Lab", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Bounce Keys", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Ladder Steps", "Shifts the table", 0, { { wheel, aPos, .3f } } },
+        { "Rising Tide", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Laser Zap", "Adds echo", 0, { { wheel, fxDelay, .35f } } },
+        { "Wind Tunnel", "Raises the wind", 0, { { wheel, cutoff, .3f } } },
+        { "Glitch Field", "Adds echo", 0, { { wheel, fxDelay, .35f } } },
+        { "Deep Space Drone", "Darkens the drone", 0, { { wheel, cutoff, -.35f } } },
+        { "FM Glass Keys", "Deepens the FM", 0, { { wheel, fm, .25f } } },
+        { "FM Iron Bass", "Deepens the FM", 0, { { wheel, fm, .25f } } },
+        { "FM Bell Tower", "Deepens the FM", 0, { { wheel, fm, .25f } } },
+        { "Atelier - Velvet Sub", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Knockwood", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Elastic Circuit", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Amber Voice", "Vibrato", 35, {} },
+        { "Atelier - Neon Ribbon", "Vibrato", 35, {} },
+        { "Atelier - Horizon Brass", "Swells the filter, with light vibrato", 15, { { wheel, cutoff, .18f } } },
+        { "Atelier - Linen Sky", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Mineral Mist", "Opens the harmonics", 0, { { wheel, aPos, .3f } } },
+        { "Atelier - Tidal Spectrum", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Cedar Keys", "Opens the filter", 0, { { wheel, cutoff, .25f } } },
+        { "Atelier - Silver Tines", "Opens the harmonics", 0, { { wheel, aPos, .3f } } },
+        { "Atelier - Pixel Dew", "Adds echo", 0, { { wheel, fxDelay, .3f } } },
+        { "Chorus Silk Pad", "Opens the filter", 0, { { wheel, cutoff, .28f } } },
+        { "Atelier Sample - Velvet Keys", "Opens the filter", 0, { { wheel, cutoff, .3f } } },
+        { "Atelier Sample - Round Robin Pluck", "Opens the filter", 0, { { wheel, cutoff, .35f } } },
+        { "Atelier Sample - Sliced Groove", "Opens the filter", 0, { { wheel, cutoff, .35f } } },
+        { "Grain Cloud - Glass Choir", "Scans the vowel", 0, { { wheel, grainPos, .35f } } },
+        { "Grain Pulse - Tempo Shards", "Scans the source", 0, { { wheel, grainPos, .35f } } },
+        { "Grain Drift - Tape Keys", "Tape-like pitch wobble", 30, {} },
+        { "Spectral Halo - Freeze Pad", "Scans the frozen moment", 0, { { wheel, specPos, .35f } } },
+        { "Spectral Stretch - Slow Choir", "Vibrato", 25, {} },
+        { "Spectral Bloom - Metal Shift", "Shifts the partials", 0, { { wheel, specStage1, .25f } } },
+    };
+    for (auto& preset : presets)
+        for (const auto& w : wheels)
+            if (std::string_view (w.preset) == preset.name)
+            {
+                preset.modWheel = w.text;
+                preset.values.push_back ({ "modWheelVibrato", w.vibrato });
+                preset.routes.insert (preset.routes.end (), w.routes.begin (), w.routes.end ());
+            }
+    return presets;
+}
 }
 
 const std::vector<FactoryPreset>& factoryPresets()
 {
-    static const std::vector<FactoryPreset> presets {
+    static const std::vector<FactoryPreset> presets = withModWheel ({
         // ---- Revised first edition; names and factory indices remain stable.
         { "Init / Pure wave", "INIT", "Template Poly", "A dry sine template with neutral performance controls.",
           { { "attack", .005f }, { "release", .15f } }, {} },
@@ -895,7 +988,7 @@ const std::vector<FactoryPreset>& factoryPresets()
             { { vel, specStage2, .1f }, { vel, sampleLevel, .15f }, { lfo1, specShift, .05f, true },
               { m1, specStage1, .3f, true }, { m2, specStage2, .2f, true }, { m3, specHigh, -.2f }, { m3, specLow, .15f }, { m4, fxReverb, .35f }, { m4, fxDelay, .2f } },
             { "Shift", "Tilt", "Band", "Space" }, contour ({ { 0,.5f,.5f }, { .3f,.9f,-.5f }, { .7f,.2f,.5f }, { 1,.5f,0 } })),
-    };
+    });
     return presets;
 }
 } // namespace bw
