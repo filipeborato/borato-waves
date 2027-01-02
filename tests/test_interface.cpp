@@ -245,9 +245,40 @@ static void testWheels()
     assert (value ("mod1Destination") == 12 && value ("mod2Destination") == 20 && value ("modWheelVibrato") == 50);
     assert (processor.undo() && value ("mod2Enabled") == 0);
 }
+// The README and release picture: a factory patch playing, at twice the design size.
+static void writeScreenshot (const File& file)
+{
+    WaveProcessor processor;
+    const auto& presets = bw::factoryPresets();
+    const auto found = std::find_if (presets.begin(), presets.end(), [] (const auto& p) { return String (p.name) == "Half-Time Crusher"; });
+    assert (found != presets.end());
+    processor.loadFactoryPreset ((int) std::distance (presets.begin(), found));
+    processor.prepareToPlay (48000, 256);
+    WaveEditor editor (processor);
+    AudioBuffer<float> audio (2, 256);
+    for (int i = 0; i < 100; ++i)
+    {
+        MidiBuffer midi;
+        if (i == 0) midi.addEvent (MidiMessage::noteOn (1, 48, (uint8) 110), 0);
+        processor.processBlock (audio, midi);
+        if (i % 10 == 0) { Thread::sleep (40); Timer::callPendingTimersSynchronously(); }
+    }
+    Thread::sleep (100);
+    Timer::callPendingTimersSynchronously();
+    file.deleteFile();
+    FileOutputStream out (file);
+    PNGImageFormat png;
+    assert (out.openedOk() && png.writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true, 2.0f), out));
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
+    if (argc == 3 && String (argv[1]) == "--screenshot")
+    {
+        writeScreenshot (File::getCurrentWorkingDirectory().getChildFile (String (argv[2])));
+        return 0;
+    }
    #if JUCE_WINDOWS
     // Verify the linked audio-device module registers ASIO, not just its headers.
     {

@@ -47,6 +47,18 @@ Each platform uploads one Actions artifact (14-day retention) containing two arc
 
 Windows archives use ZIP; macOS ZIPs preserve bundles using ditto; Linux TAR.GZ preserves executable permissions. macOS binaries are ad-hoc signed and architecture-checked, not notarized. Windows binaries are unsigned. Gatekeeper/SmartScreen may require user intervention. Linux packages target Ubuntu 24.04, not arbitrary older glibc distributions. A successful build is not proof of audio-device/DAW compatibility.
 
+Before tagging, refresh the picture used by the README and the release notes:
+
+```sh
+./build/test_interface_artefacts/Debug/test_interface.exe --screenshot assets/screenshot.png
+```
+
+In the release notes, link the copy of that version:
+
+```markdown
+![Borato Waves](https://raw.githubusercontent.com/filipeborato/borato-waves/v0.1.1/assets/screenshot.png)
+```
+
 ## Workflow validation
 
 Run `actionlint` at the repository root. Check a fresh local-JUCE configuration and a fresh fetch-JUCE configuration. On GitHub, verify a PR runs only the cheap Ubuntu job, ordinary branch pushes run neither workflow, and a matching version tag runs the release pipeline. Never create a test release tag merely to lint YAML.
