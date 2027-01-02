@@ -536,10 +536,16 @@ int main (int argc, char** argv)
         checkEnginePresets();
         return 0;
     }
+    // --part <i> <n>, last: only every n-th preset from i, so that n processes share the bank. Part 0 also runs
+    // the checks after it, except the two that --sample and --engines run on their own.
+    const bool split = argc > 3 && String (argv[argc - 3]) == "--part";
+    const int part = split ? String (argv[argc - 2]).getIntValue() : 0, parts = split ? String (argv[argc - 1]).getIntValue() : 1;
+    assert (part >= 0 && part < parts);
+    if (split) argc -= 3;
     if (argc > 1 && String (argv[1]) == "--wheel")
     {
         bool ok = true;
-        for (int i = 0; i < (int) bw::factoryPresets().size(); ++i) ok = checkModWheel (i) && ok;
+        for (int i = part; i < (int) bw::factoryPresets().size(); i += parts) ok = checkModWheel (i) && ok;
         assert (ok);
         return 0;
     }
@@ -556,9 +562,9 @@ int main (int argc, char** argv)
     for (int i = 0; i < (int) presets.size(); ++i)
     {
         const auto& preset = presets[(size_t) i];
-        if (only.isNotEmpty() && ! String (preset.name).contains (only)) continue;
         assert (String (preset.name).isNotEmpty() && ! names.contains (preset.name));
         names.add (preset.name);
+        if (i % parts != part || (only.isNotEmpty() && ! String (preset.name).contains (only))) continue;
         assert (String (preset.category).isNotEmpty() && String (preset.tags).isNotEmpty() && String (preset.description).isNotEmpty());
         assert (preset.routes.size() <= 16 && preset.curve (0).valid() && preset.curve (1).valid());
         for (const auto& value : preset.values)
@@ -611,9 +617,12 @@ int main (int argc, char** argv)
         std::fflush (stdout);
     }
     assert (ok);
-    if (only.isNotEmpty()) return 0;
-    checkSampleMultisamplePresets();
-    checkEnginePresets();
+    if (only.isNotEmpty() || part > 0) return 0;
+    if (! split)
+    {
+        checkSampleMultisamplePresets();
+        checkEnginePresets();
+    }
 
     // Env 2 closes the filter during a Rubber Floor note: brightness falls after the attack.
     int rubber = -1;
