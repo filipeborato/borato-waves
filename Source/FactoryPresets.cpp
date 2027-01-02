@@ -87,6 +87,60 @@ std::shared_ptr<const Wavetable> atelierTable (int type)
     return tables[(size_t) type];
 }
 
+// Dense single cycles for heavy basses, drawn from formulas: what the smooth tables above cannot give a distortion.
+enum ForgeTable { throat, comb, plate, tear };
+
+std::shared_ptr<const Wavetable> forgeTable (int type)
+{
+    static const auto tables = []
+    {
+        std::array<std::shared_ptr<const Wavetable>, 4> result;
+        constexpr int frames = 32, harmonics = 200;
+        constexpr double twoPi = juce::MathConstants<double>::twoPi;
+        std::array<double, Wavetable::kSize> sines; // looked up: this runs when the plugin opens
+        for (int i = 0; i < Wavetable::kSize; ++i) sines[(size_t) i] = std::sin (twoPi * i / Wavetable::kSize);
+        for (int kind = 0; kind < 4; ++kind)
+        {
+            std::vector<std::vector<float>> cycles ((size_t) frames, std::vector<float> (Wavetable::kSize));
+            for (int f = 0; f < frames; ++f)
+            {
+                const double t = f / (frames - 1.0);
+                std::array<double, harmonics + 1> amplitude {};
+                for (int h = 1; h <= harmonics; ++h)
+                {
+                    const auto peak = [h] (double octave, double width) { return std::exp (-std::pow ((std::log2 ((double) h) - octave) / width, 2)); };
+                    // Two resonances that lean towards each other and part, like a mouth, under a fixed third one.
+                    if (kind == throat)
+                        amplitude[(size_t) h] = (.12 + 2.2 * peak (2.1 + 1.5*t, .28) + 1.8 * peak (5.1 - 1.3 * std::sin (t * 4.2), .22) + .5 * peak (6.1, .3)) / std::pow ((double) h, .55);
+                    // A saw seen through a comb whose notches slide down as the position rises.
+                    if (kind == comb)
+                        amplitude[(size_t) h] = (.08 + std::abs (std::cos (juce::MathConstants<double>::pi * h * (.02 + .2 * t * t)))) / std::pow ((double) h, .9);
+                }
+                for (int i = 0; i < Wavetable::kSize; ++i)
+                {
+                    const double phase = twoPi * i / Wavetable::kSize;
+                    double x = 0;
+                    if (kind == throat || kind == comb)
+                        for (int h = 1; h <= harmonics; ++h) x += amplitude[(size_t) h] * sines[(size_t) (h * i % Wavetable::kSize)];
+                    if (kind == throat) x = std::tanh (1.3 * x);
+                    // Two modulators at odd ratios: hollow when closed, struck metal when open.
+                    if (kind == plate)
+                        x = std::sin (phase + (.6 + 3.2*t) * std::sin (3 * phase) + (.3 + 2.6*t) * std::sin (11 * phase + 1.1));
+                    // A rounded saw folded over itself more and more, leaning to one side for even harmonics.
+                    if (kind == tear)
+                        x = std::sin ((1.4 + 7.5*t) * (std::tanh (4 * std::sin (.5 * phase - juce::MathConstants<double>::halfPi * .5)) + .18)) * (1 - .25 * std::cos (phase));
+                    cycles[(size_t) f][(size_t) i] = (float) x;
+                }
+            }
+            auto table = std::make_shared<Wavetable> ();
+            table->setFrames (cycles);
+            result[(size_t) kind] = std::move (table);
+        }
+        return result;
+    } ();
+    return tables[(size_t) type];
+}
+
 LfoCurve contour (std::initializer_list<CurvePoint> points)
 {
     LfoCurve result;
@@ -482,6 +536,30 @@ FactoryPreset atelierEngine (const char* name, const char* category, const char*
     return p;
 }
 
+// A bass built to carry a mix: a mono sub that skips the filters, beside layers that are high-passed above it, so they
+// can be wide while the low end stays centred. The distortion is global and glues both. `forge` holds the table of
+// oscillators A and B, or -1 for the ones the recipe picks itself.
+FactoryPreset heavy (const char* name, const char* tags, const char* description, std::array<int, 2> forge,
+                     Values own, Routes routes, std::array<const char*, 4> macros, std::array<int, 2> shapes = { sine, sine })
+{
+    Values values { { "voiceMode", 1 }, { "glide", .03f }, { "velocityAmount", .3f }, { "attack", .002f }, { "decay", .8f }, { "sustain", .85f }, { "release", .12f },
+                    { "level", .8f }, { "oscARandom", 1 }, { "oscBRandom", 1 }, { "subOn", 1 }, { "subOctave", 0 }, { "subLevel", .5f }, { "subRoute", 2 },
+                    { "filterType", 1 }, { "filter2On", 1 }, { "filter2Type", 2 }, { "cutoff2", 110 }, { "env2Attack", .001f }, { "env2Decay", .3f }, { "env2Sustain", .1f }, { "env2Release", .1f },
+                    { "distOn", 1 }, { "distDrive", 8 }, { "distMix", .5f }, { "eqOn", 1 }, { "compOn", 1 }, { "compThreshold", -20 }, { "compRatio", 4 }, { "compAttack", .6f }, { "compRelease", 120 }, { "compMakeup", 8 },
+                    { "delayOn", 1 }, { "delayMix", 0 }, { "reverbOn", 1 }, { "reverbSize", .3f }, { "reverbMix", 0 }, { "reverbWidth", .7f }, { "macro1", .5f } };
+    values.insert (values.end (), own.begin (), own.end ());
+    auto p = design (name, "BASS", tags, description, std::move (values), std::move (routes), macros, shapes);
+    static constexpr const char* names[] { "Forge Throat", "Forge Comb", "Forge Plate", "Forge Tear" };
+    for (size_t i = 0; i < 2; ++i)
+        if (forge[i] >= 0)
+        {
+            p.tables[i] = forgeTable (forge[i]);
+            p.tableNames[i] = names[forge[i]];
+            p.values.push_back ({ i == 0 ? "oscAUser" : "oscBUser", 1 });
+        }
+    return p;
+}
+
 // What the mod wheel does in each preset: vibrato (depth in cents) where the sound is sustained and melodic, a
 // change of timbre elsewhere. Kept in one table so the whole bank can be judged at a glance.
 std::vector<FactoryPreset> withModWheel (std::vector<FactoryPreset> presets)
@@ -562,6 +640,14 @@ std::vector<FactoryPreset> withModWheel (std::vector<FactoryPreset> presets)
         { "Spectral Halo - Freeze Pad", "Scans the frozen moment", 0, { { wheel, specPos, .35f } } },
         { "Spectral Stretch - Slow Choir", "Vibrato", 25, {} },
         { "Spectral Bloom - Metal Shift", "Shifts the partials", 0, { { wheel, specStage1, .25f } } },
+        { "Tectonic Reese", "Slides the notches and opens the filter", 0, { { wheel, aPos, .4f }, { wheel, cutoff, .2f } } },
+        { "Feral Vowel", "Opens the mouth", 0, { { wheel, aPos, .45f }, { wheel, cutoff, .15f } } },
+        { "Concrete 808", "Adds grit", 0, { { wheel, bLevel, .4f }, { wheel, cutoff, .25f } } },
+        { "Razor Alloy", "Bends the metal", 0, { { wheel, aPos, .35f }, { wheel, aWarp, .35f } } },
+        { "Diode Brute", "Opens the filter", 0, { { wheel, cutoff, .3f }, { wheel, reso, .15f } } },
+        { "Warehouse Jab", "Opens the filter", 0, { { wheel, cutoff, .35f } } },
+        { "Half-Time Crusher", "Pushes the growl", 0, { { wheel, aPos, .4f }, { wheel, fxDrive, .2f } } },
+        { "Riot Stack", "Tears the edge", 0, { { wheel, aPos, .4f }, { wheel, cutoff, .2f } } },
     };
     for (auto& preset : presets)
         for (const auto& w : wheels)
@@ -1035,6 +1121,52 @@ const std::vector<FactoryPreset>& factoryPresets()
             { { vel, specStage2, .1f }, { vel, sampleLevel, .15f }, { lfo1, specShift, .05f, true },
               { m1, specStage1, .3f, true }, { m2, specStage2, .2f, true }, { m3, specHigh, -.2f }, { m3, specLow, .15f }, { m4, fxReverb, .35f }, { m4, fxDelay, .2f } },
             { "Shift", "Tilt", "Band", "Space" }, contour ({ { 0,.5f,.5f }, { .3f,.9f,-.5f }, { .7f,.2f,.5f }, { 1,.5f,0 } })),
+        // ---- Heavy basses.
+        heavy ("Tectonic Reese", "Mono Reese Wide Heavy DnB", "Two notched saw stacks grinding past each other over a centred sub. Play E1-C3.", { comb, comb },
+               { { "eqQ", .6f }, { "level", .9f }, { "subLevel", .38f }, { "glide", .06f }, { "sustain", 1 }, { "release", .16f }, { "wtPos", .25f }, { "oscAUnison", 4 }, { "oscADetune", 22 }, { "oscASpread", .8f },
+                 { "oscBOn", 1 }, { "wtPosB", .6f }, { "levelB", .8f }, { "oscBUnison", 3 }, { "oscBDetune", 30 }, { "oscBSpread", 1 }, { "oscBFine", -12 }, { "cutoff", 3200 }, { "reso", 1.2f },
+                 { "lfo1Rate", .31f }, { "lfo1Mode", 1 }, { "lfo2Rate", .47f }, { "lfo2Mode", 1 }, { "distDrive", 15 }, { "distMix", .7f }, { "eqFreq", 300 }, { "eqGain", 5 }, { "eqHigh", 7 }, { "gain", -8 } },
+               { { lfo1, aPos, .3f, true }, { lfo2, bPos, .35f, true }, { lfo1, cutoff, .08f, true }, { env2, cutoff, .12f }, { vel, cutoff, .12f }, { m1, cutoff, .3f, true }, { m2, aDetune, .5f }, { m2, bDetune, .4f }, { m3, fxDrive, .4f }, { m4, fxReverb, .45f } },
+               { "Tone", "Drift", "Grind", "Space" }),
+        heavy ("Feral Vowel", "Mono Growl Vocal Heavy Dubstep", "A snarl that says a different vowel as it opens and shuts on every note. Play E1-G2.", { throat, throat },
+               { { "wtPos", .1f }, { "oscAUnison", 3 }, { "oscADetune", 9 }, { "oscASpread", .7f }, { "oscBOn", 1 }, { "wtPosB", .5f }, { "levelB", .45f }, { "oscBUnison", 2 }, { "oscBDetune", 12 }, { "oscBSpread", 1 }, { "oscBPitch", 12 },
+                 { "cutoff", 1900 }, { "reso", 1.6f }, { "env2Attack", .05f }, { "env2Decay", .35f }, { "env2Sustain", .25f }, { "lfo1Sync", 1 }, { "lfo1Division", dEighth },
+                 { "distMode", 1 }, { "distDrive", 7 }, { "distMix", .5f }, { "eqFreq", 650 }, { "eqGain", 4 }, { "eqHigh", -7 }, { "gain", -8 } },
+               { { env2, aPos, .5f }, { lfo1, aPos, .22f }, { lfo1, bPos, .35f }, { env2, cutoff, .18f }, { vel, aPos, .12f }, { vel, cutoff, .1f }, { m1, cutoff, .3f, true }, { m2, aPos, .4f }, { m3, fxDrive, .3f }, { m4, fxReverb, .35f } },
+               { "Tone", "Vowel", "Rage", "Space" }, { triangle, sine }),
+        heavy ("Concrete 808", "Mono 808 Trap Distorted Long", "A kick-like drop into a long saturated tail you can still hear on a phone. Play C1-C3.", { -1, tear },
+               { { "eqHigh", 6 }, { "glide", .07f }, { "attack", .001f }, { "decay", 2.6f }, { "sustain", .25f }, { "release", .35f }, { "subOn", 0 }, { "wtTable", basic }, { "wtPos", 0 }, { "oscARandom", 0 }, { "oscAPhase", 0 }, { "oscARoute", 2 }, { "level", .9f },
+                 { "oscBOn", 1 }, { "wtPosB", .5f }, { "levelB", .75f }, { "oscBUnison", 2 }, { "oscBDetune", 7 }, { "oscBSpread", .8f }, { "cutoff", 5000 }, { "cutoff2", 140 }, { "env2Decay", .06f }, { "env2Sustain", 0 },
+                 { "distDrive", 15 }, { "distMix", .7f }, { "eqLow", 1 }, { "eqFreq", 260 }, { "eqGain", 4 }, { "compAttack", 1.5f }, { "compRelease", 200 }, { "gain", -9.5f } },
+               { { env2, aPitch, .42f }, { env2, bPitch, .42f }, { env2, cutoff, .2f }, { env1, cutoff, .12f }, { vel, cutoff, .15f }, { m1, cutoff, .3f, true }, { m2, bLevel, .25f }, { m2, cutoff, .2f }, { m3, fxDrive, .45f }, { m4, fxReverb, .25f } },
+               { "Tone", "Grit", "Crush", "Room" }),
+        heavy ("Razor Alloy", "Mono Neuro Metallic Aggressive", "Struck metal that keeps twisting while it is held, with a hard front edge. Play E1-C3.", { plate, plate },
+               { { "cutoff2", 230 }, { "subLevel", .42f }, { "wtPos", .15f }, { "oscAUnison", 3 }, { "oscADetune", 10 }, { "oscASpread", .8f }, { "oscAWarpOn", 1 }, { "oscBOn", 1 }, { "oscBPitch", -12 }, { "wtPosB", .5f }, { "levelB", .5f }, { "oscBUnison", 2 }, { "oscBDetune", 8 }, { "oscBSpread", .5f },
+                 { "cutoff", 3200 }, { "reso", 2.2f }, { "env2Decay", .22f }, { "env2Sustain", .15f }, { "lfo1Sync", 1 }, { "lfo1Division", dQuarterDot }, { "lfo2Rate", .6f }, { "lfo2Mode", 1 },
+                 { "distMode", 1 }, { "distDrive", 9 }, { "distMix", .5f }, { "eqFreq", 2600 }, { "eqGain", 5 }, { "eqHigh", 6 }, { "gain", -8 } },
+               { { env2, aPos, .35f }, { lfo1, aWarp, .35f, true }, { lfo1, aPos, .3f }, { lfo2, bPos, .3f, true }, { env2, cutoff, .2f }, { vel, cutoff, .2f }, { m1, cutoff, .35f, true }, { m2, aWarp, .35f }, { m2, bPos, .5f }, { m3, fxDrive, .4f }, { m4, fxReverb, .32f } },
+               { "Tone", "Twist", "Scrape", "Space" }),
+        heavy ("Diode Brute", "Mono Analog Fat Filter", "Two fat oscillators slammed into a resonant low-pass: simple lines sound finished. Play E1-C3.", { -1, -1 },
+               { { "eqQ", .8f }, { "oscBPitch", 12 }, { "level", .9f }, { "eqHigh", -7 }, { "glide", .045f }, { "decay", .7f }, { "sustain", .75f }, { "wtTable", saw }, { "wtPos", 1 }, { "oscAUnison", 2 }, { "oscADetune", 9 }, { "oscASpread", .5f }, { "oscBOn", 1 }, { "wtTableB", odd }, { "wtPosB", .8f }, { "levelB", .7f }, { "oscBUnison", 2 }, { "oscBDetune", 12 }, { "oscBSpread", .6f },
+                 { "cutoff", 420 }, { "reso", 2.6f }, { "cutoff2", 100 }, { "subLevel", .3f }, { "env2Decay", .38f }, { "env2Sustain", .2f }, { "lfo1Rate", .4f }, { "lfo1Mode", 1 },
+                 { "distDrive", 11 }, { "distMix", .6f }, { "eqFreq", 330 }, { "eqGain", 6 }, { "gain", -7.5f } },
+               { { env2, cutoff, .33f }, { vel, cutoff, .15f }, { lfo1, bPos, .3f, true }, { m1, cutoff, .2f, true }, { m2, reso, .3f }, { m3, fxDrive, .4f }, { m4, fxDelay, .3f } },
+               { "Tone", "Squelch", "Heat", "Echo" }),
+        heavy ("Warehouse Jab", "Mono Short Club House Techno", "A dry fist of a note, over before the next kick. Fast lines stay clear. Play E1-C3.", { tear, -1 },
+               { { "level", .9f }, { "compMakeup", 7 }, { "subLevel", .5f }, { "glide", 0 }, { "attack", .001f }, { "decay", .22f }, { "sustain", 0 }, { "release", .07f }, { "wtPos", .4f }, { "oscAUnison", 2 }, { "oscADetune", 8 }, { "oscASpread", .7f }, { "oscBOn", 1 }, { "wtTableB", odd }, { "wtPosB", .6f }, { "levelB", .35f }, { "oscBPitch", 12 }, { "oscBUnison", 2 }, { "oscBDetune", 8 }, { "oscBSpread", .8f },
+                 { "noiseOn", 1 }, { "noiseLevel", 0 }, { "cutoff", 450 }, { "reso", 1.8f }, { "env2Decay", .11f }, { "env2Sustain", 0 }, { "distDrive", 9 }, { "eqFreq", 420 }, { "eqGain", -6 }, { "eqHigh", 6 }, { "compAttack", .6f }, { "compRelease", 80 }, { "gain", -4.5f } },
+               { { env2, cutoff, .42f }, { env2, aPos, .25f }, { env2, noiseLevel, .2f }, { vel, cutoff, .18f }, { m1, cutoff, .22f, true }, { m2, aPos, .45f }, { m3, fxDrive, .4f }, { m4, fxReverb, .3f } },
+               { "Tone", "Bite", "Heat", "Room" }),
+        heavy ("Half-Time Crusher", "Mono Wobble Sync Dubstep Heavy", "A lurching filter wobble in triplets, locked to the tempo and restarted by each note. Play E1-G2.", { tear, throat },
+               { { "level", 1 }, { "sustain", 1 }, { "wtPos", .55f }, { "oscAUnison", 4 }, { "oscADetune", 14 }, { "oscASpread", .8f }, { "oscBOn", 1 }, { "wtPosB", .3f }, { "levelB", .45f }, { "oscBUnison", 2 }, { "oscBDetune", 10 }, { "oscBSpread", .9f },
+                 { "cutoff", 240 }, { "reso", 2.4f }, { "lfo1Sync", 1 }, { "lfo1Division", dEighthTri }, { "lfo2Sync", 1 }, { "lfo2Division", dQuarter }, { "distMode", 1 }, { "distDrive", 9 }, { "distMix", .5f }, { "eqFreq", 800 }, { "eqGain", 3 }, { "eqHigh", 4 }, { "gain", -7 } },
+               { { lfo1, cutoff, .45f }, { lfo1, bPos, .4f }, { lfo2, aPos, .2f }, { vel, cutoff, .1f }, { m1, cutoff, .25f, true }, { m2, aPos, .5f }, { m2, bLevel, .4f }, { m3, fxDrive, .4f }, { m4, fxReverb, .35f } },
+               { "Tone", "Growl", "Crush", "Space" }, { triangle, sine }),
+        heavy ("Riot Stack", "Mono Distorted Riff Aggressive", "A wall of torn speakers for riffs; repeated notes stay readable. Play E1-C3.", { tear, comb },
+               { { "eqQ", .7f }, { "level", 1 }, { "cutoff2", 190 }, { "subLevel", .35f }, { "decay", .9f }, { "sustain", .8f }, { "wtPos", .5f }, { "oscAUnison", 3 }, { "oscADetune", 12 }, { "oscASpread", .9f }, { "oscBOn", 1 }, { "oscBPitch", 7 }, { "wtPosB", .2f }, { "levelB", .4f }, { "oscBUnison", 2 }, { "oscBDetune", 9 }, { "oscBSpread", 1 },
+                 { "noiseOn", 1 }, { "noiseLevel", 0 }, { "cutoff", 3600 }, { "reso", 1 }, { "env2Decay", .18f }, { "env2Sustain", .2f }, { "lfo1Rate", 1.3f }, { "lfo1Mode", 1 }, { "distMode", 1 }, { "distDrive", 14 }, { "distMix", .65f }, { "eqFreq", 950 }, { "eqGain", 7 }, { "eqHigh", 2 }, { "gain", -7 } },
+               { { env2, cutoff, .2f }, { env2, aPos, .25f }, { env2, noiseLevel, .15f }, { lfo1, aPos, .4f, true }, { vel, cutoff, .15f }, { vel, aPos, .1f }, { m1, cutoff, .3f, true }, { m2, bLevel, .5f }, { m3, fxDrive, .35f }, { m4, fxReverb, .35f } },
+               { "Tone", "Fifth", "Tear", "Room" }),
     });
     return presets;
 }
