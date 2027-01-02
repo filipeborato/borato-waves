@@ -192,7 +192,7 @@ public:
           onA (p.apvts, "oscAOn", "A"), onB (p.apvts, "oscBOn", "B"), subOn (p.apvts, "subOn", "SUB"), noiseOn (p.apvts, "noiseOn", "NOISE"),
           cutoff (p.apvts, "cutoff", "CUTOFF", coral), reso (p.apvts, "reso", "RESONANCE", coral),
           attack (p.apvts, "attack", "ATTACK", blue), decay (p.apvts, "decay", "DECAY", blue),
-          sustain (p.apvts, "sustain", "SUSTAIN", blue), release (p.apvts, "release", "RELEASE", blue),
+          sustain (p.apvts, "sustain", "SUSTAIN", blue), release (p.apvts, "release", "RELEASE", blue), velocityAmount (p.apvts, "velocityAmount", "VEL > VOL", blue),
           gain (p.apvts, "gain", "MASTER"), piano (p.keyboardState),
           pitchWheel (Wheel::Kind::pitch, "Pitch wheel", p.performance.bend), modWheel (Wheel::Kind::mod, "Mod wheel", p.performance.mod), dragModWheel ("MOD", bw::kModWheelSource),
           vibrato (p.apvts, "modWheelVibrato", "VIBRATO", violet), bendUp (p.apvts, "bendUp", "BEND UP"), bendDown (p.apvts, "bendDown", "BEND DOWN"),
@@ -246,7 +246,7 @@ public:
     {
         setOpaque (true);
         for (Component* c : std::initializer_list<Component*> { &wt, &env, &filter, &lfo, &wtPos, &level, &cutoff, &reso,
-             &attack, &decay, &sustain, &release, &gain, &piano, &pitchWheel, &modWheel, &dragModWheel, &vibrato, &meter, &preset, &previous, &next, &flat, &stack,
+             &attack, &decay, &sustain, &release, &velocityAmount, &gain, &piano, &pitchWheel, &modWheel, &dragModWheel, &vibrato, &meter, &preset, &previous, &next, &flat, &stack,
              &fftView, &tableSelector, &tablePrevious, &tableNext, &octaveDown, &octaveUp,
              &wtB, &wtPosB, &levelB, &pitchA, &fineA, &panA, &pitchB, &fineB, &panB, &subLevel, &subOctave, &noiseLevel,
              &onA, &onB, &subOn, &noiseOn, &flatB, &stackB, &fftB, &selectorB, &previousB, &nextB,
@@ -387,8 +387,7 @@ public:
         subLevel.setBounds (1044, 563, 78, 81); subOctave.setBounds (1126, 563, 78, 81);
         noiseLevel.setBounds (1044, 651, 78, 81);
         env.setBounds (34, 570, 420, 80);
-        attack.setBounds (34, 682, 100, 83); decay.setBounds (140, 682, 100, 83);
-        sustain.setBounds (246, 682, 100, 83); release.setBounds (352, 682, 100, 83);
+        { int x = 34; for (auto* d : { &attack, &decay, &sustain, &release, &velocityAmount }) { d->setBounds (x, 682, 80, 83); x += 85; } }
         env2Attack.setBounds (34, 682, 100, 83); env2Decay.setBounds (140, 682, 100, 83);
         env2Sustain.setBounds (246, 682, 100, 83); env2Release.setBounds (352, 682, 100, 83);
         envTab1.setBounds (262, 538, 92, 24); envTab2.setBounds (360, 538, 92, 24);
@@ -575,7 +574,7 @@ private:
         for (int i = 0; i < (int) tabs.size(); ++i) tabs[(size_t) i]->setSelected (page == tabPages[(size_t) i]);
         about.setSelected (page == 3);
         for (Component* c : std::initializer_list<Component*> { &wt, &env, &filter, &lfo, &wtPos, &level, &cutoff, &reso,
-             &attack, &decay, &sustain, &release, &flat, &stack, &fftView, &tableSelector, &tablePrevious, &tableNext,
+             &attack, &decay, &sustain, &release, &velocityAmount, &flat, &stack, &fftView, &tableSelector, &tablePrevious, &tableNext,
              &wtB, &wtPosB, &levelB, &pitchA, &fineA, &panA, &pitchB, &fineB, &panB, &subLevel, &subOctave, &noiseLevel,
              &onA, &onB, &subOn, &noiseOn, &flatB, &stackB, &fftB, &selectorB, &previousB, &nextB,
              &warpOnA, &warpOnB, &warpA, &warpB, &fmDepth }) c->setVisible (page == 0);
@@ -595,7 +594,7 @@ private:
         for (auto* c : List { &importA, &importB, &routeA, &routeB, &routeSub, &routeNoise, &filterRouting, &filterTab1, &filterTab2 }) c->setVisible (synth);
         for (auto* c : List { &filterType, &cutoff, &reso }) c->setVisible (synth && filterPage == 0);
         for (auto* c : List { &envTab1, &envTab2 }) c->setVisible (synth);
-        for (auto* c : List { &attack, &decay, &sustain, &release }) c->setVisible (synth && envelopePage == 0);
+        for (auto* c : List { &attack, &decay, &sustain, &release, &velocityAmount }) c->setVisible (synth && envelopePage == 0);
         for (auto* c : List { &env2Attack, &env2Decay, &env2Sustain, &env2Release, &dragEnv2 }) c->setVisible (synth && envelopePage == 1);
         envTab1.setSelected (envelopePage == 0); envTab2.setSelected (envelopePage == 1);
         env.setEnvelopeIndex (envelopePage);
@@ -877,7 +876,7 @@ private:
     MatrixPanel matrix;
     Dial wtPos, level, wtPosB, levelB, pitchA, fineA, panA, pitchB, fineB, panB, subLevel, subOctave, noiseLevel;
     ParameterToggle onA, onB, subOn, noiseOn;
-    Dial cutoff, reso, attack, decay, sustain, release, gain;
+    Dial cutoff, reso, attack, decay, sustain, release, velocityAmount, gain;
     Piano piano;
     Wheel pitchWheel, modWheel;
     SourceHandle dragModWheel;

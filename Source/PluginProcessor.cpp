@@ -203,6 +203,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout ()
     l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "bendUp", 1 }, "Bend Range Up", 0, 24, 2));
     l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "bendDown", 1 }, "Bend Range Down", 0, 24, 2));
     continuous (kVibratoId, "Mod Wheel Vibrato", 0, 100, 50);
+    continuous ("velocityAmount", "Velocity to Volume", 0, 1, 1);
     return l;
 }
 
@@ -218,7 +219,7 @@ void WaveVoice::prepare (double sampleRate, int blockSize)
     residualLength = swapLength = juce::jmax (1, juce::roundToInt (sampleRate * 0.005));
     residualLeft = 0; lastOut = residual = {};
     for (auto& f : filters) f.reset ();
-    for (auto* smoother : { &cutoff, &resonance, &subAmplitude, &subPitch, &noiseAmplitude, &bend, &modWheel, &vibratoDepth, &subEnabled, &noiseEnabled, &cutoff2, &resonance2, &filter2Enabled, &fmDepth,
+    for (auto* smoother : { &cutoff, &resonance, &subAmplitude, &subPitch, &noiseAmplitude, &bend, &modWheel, &vibratoDepth, &velocityAmount, &subEnabled, &noiseEnabled, &cutoff2, &resonance2, &filter2Enabled, &fmDepth,
                            &sampleAmplitude, &sampleEnabled, &samplePitch, &samplePan, &granularMix, &grainDensity, &grainSize, &grainPosition, &grainScan, &grainSpread, &grainPitch,
                            &spectralMix, &spectralPosition, &spectralSpeed, &spectralPitch })
         smoother->reset (sampleRate, 0.02);
@@ -249,6 +250,7 @@ void WaveVoice::updateTargets (bool reset)
     set (bend, wheel * (wheel >= 0 ? params.bendUp : params.bendDown)->load ());
     set (modWheel, mod);
     set (vibratoDepth, mod * params.vibrato->load () * .01f);
+    set (velocityAmount, params.velocityAmount->load ());
     set (cutoff, clampCutoff (params.cutoff->load ()));
     set (resonance, params.reso->load ());
     set (cutoff2, clampCutoff (params.cutoff2->load ()));
@@ -807,7 +809,8 @@ void WaveVoice::renderNextBlock (juce::AudioBuffer<float>& out, int start, int n
         }
         busL[subRoute] += sub; busR[subRoute] += sub;
         busL[noiseRoute] += noise; busR[noiseRoute] += noise;
-        const float envelope = envelopeValue*velocity, filter2Mix = filter2Enabled.getNextValue ();
+        // Written so that at 1 it is the velocity itself, to the last bit.
+        const float envelope = envelopeValue * (velocity + (1 - velocity) * (1 - velocityAmount.getNextValue ())), filter2Mix = filter2Enabled.getNextValue ();
         // Serial: Filter 1 feeds Filter 2. Parallel: their outputs sum. A disabled Filter 2 passes through.
         auto voiceOut = [&] (int ch, float in1, float in2, float direct)
         {
@@ -855,7 +858,7 @@ WaveProcessor::WaveProcessor ()
     sampleModeIndex = sampleModeParameter->getParameterIndex ();
     params.playback = &samplePlayback;
     params.performance = &performance;
-    params.bendUp = p ("bendUp"); params.bendDown = p ("bendDown"); params.vibrato = p (kVibratoId);
+    params.bendUp = p ("bendUp"); params.bendDown = p ("bendDown"); params.vibrato = p (kVibratoId); params.velocityAmount = p ("velocityAmount");
     synth.sampleContext = &params;
     samplePlayback.reset ();
     effectParams = { p ("distOn"), p ("distMode"), p ("distDrive"), p ("distMix"),

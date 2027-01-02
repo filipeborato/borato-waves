@@ -239,23 +239,63 @@ void testModWheelRoutes()
     }
 }
 
+// How much a soft note is below a hard one: the whole velocity by default, nothing at 0.
+void testVelocityAmount()
+{
+    auto level = [] (float amount, float velocity, int mode, bool sample)
+    {
+        Rig rig; rig.set ("velocityAmount", amount); rig.set ("voiceMode", (float) mode);
+        if (sample) { rig.set ("oscAOn", 0); rig.set ("subOn", 1); rig.set ("subLevel", .5f); } // another source, past the oscillators
+        rig.send (on (57, velocity)); rig.run (.1);
+        const auto audio = rig.run (.3);
+        return rms (audio, 0, audio.size());
+    };
+    for (int mode : { 0, 1, 2 })
+        for (bool other : { false, true })
+        {
+            const double hard = level (1, 1, mode, other);
+            assert (close (level (1, .25f, mode, other) / hard, 32 / 127.0, .005)); // MIDI velocity is a whole number
+            assert (close (level (.5f, .25f, mode, other) / hard, .5 + .5 * 32 / 127.0, .005));
+            assert (close (level (0, .25f, mode, other) / hard, 1, .001) && close (level (0, 1, mode, other) / hard, 1, .001));
+        }
+
+    // Turning it during a note is smooth.
+    Rig rig; rig.send (on (57, .25f)); rig.run (.1);
+    const auto before = rig.run (.1);
+    rig.set ("velocityAmount", 0);
+    const auto after = rig.run (.2);
+    assert (rms (after, 4800, after.size()) > 3 * rms (before, 0, before.size()));
+    assert (maxStep (after, 0, 4800, before.back()) < 1.1f * maxStep (after, 4800, after.size(), after[4799]));
+
+    // Velocity as a modulation source is not reduced.
+    auto cut = [] (float velocity)
+    {
+        Rig r; r.set ("velocityAmount", 0); r.set ("cutoff", 200); r.set ("wtTable", 2);
+        r.set ("mod1Source", 8); r.set ("mod1Destination", 12); r.set ("mod1Amount", .8f); r.set ("mod1Enabled", 1);
+        r.send (on (57, velocity)); r.run (.1);
+        const auto audio = r.run (.3);
+        return rms (audio, 0, audio.size());
+    };
+    assert (cut (1) > 1.2 * cut (.1f));
+}
+
 void testWheelSettingsInState()
 {
     WaveProcessor p;
-    assert (get (p, "bendUp") == 2 && get (p, "bendDown") == 2 && get (p, "modWheelVibrato") == 50);
-    set (p, "bendUp", 7); set (p, "bendDown", 24); set (p, "modWheelVibrato", 20);
+    assert (get (p, "bendUp") == 2 && get (p, "bendDown") == 2 && get (p, "modWheelVibrato") == 50 && get (p, "velocityAmount") == 1);
+    set (p, "bendUp", 7); set (p, "bendDown", 24); set (p, "modWheelVibrato", 20); set (p, "velocityAmount", .25f);
     set (p, "mod1Enabled", 1); set (p, "mod1Source", 10);
     juce::MemoryBlock saved; p.getStateInformation (saved);
     WaveProcessor q; q.setStateInformation (saved.getData(), (int) saved.getSize());
-    assert (get (q, "bendUp") == 7 && get (q, "bendDown") == 24 && get (q, "modWheelVibrato") == 20 && get (q, "mod1Source") == 10);
+    assert (get (q, "bendUp") == 7 && get (q, "bendDown") == 24 && get (q, "modWheelVibrato") == 20 && get (q, "velocityAmount") == .25f && get (q, "mod1Source") == 10);
 
     // A project saved before the wheels: bend as before, vibrato off so recorded CC1 stays silent.
     auto old = p.apvts.copyState();
-    for (auto id : { "bendUp", "bendDown", "modWheelVibrato" }) old.removeChild (old.getChildWithProperty ("id", id), nullptr);
+    for (auto id : { "bendUp", "bendDown", "modWheelVibrato", "velocityAmount" }) old.removeChild (old.getChildWithProperty ("id", id), nullptr);
     old.getChildWithProperty ("id", "mod1Source").setProperty ("value", 9, nullptr); // Env 2, the last source back then
     juce::MemoryBlock legacy; juce::AudioProcessor::copyXmlToBinary (*old.createXml(), legacy);
     q.setStateInformation (legacy.getData(), (int) legacy.getSize());
-    assert (get (q, "bendUp") == 2 && get (q, "bendDown") == 2 && get (q, "modWheelVibrato") == 0 && get (q, "mod1Source") == 9);
+    assert (get (q, "bendUp") == 2 && get (q, "bendDown") == 2 && get (q, "modWheelVibrato") == 0 && get (q, "velocityAmount") == 1 && get (q, "mod1Source") == 9);
     const juce::TemporaryFile file (".bwpreset");
     assert (old.createXml()->writeTo (file.getFile()));
     WaveProcessor r; assert (r.loadPreset (file.getFile()) && get (r, "modWheelVibrato") == 0);
@@ -355,7 +395,8 @@ int main()
     testControllerReset();
     testBlockSizesRatesAndSilence();
     testModWheelRoutes();
+    testVelocityAmount();
     testWheelSettingsInState();
     testLastMessage();
-    std::cout << "ok: standalone MIDI inputs, bend, mod wheel vibrato and routes, state\n";
+    std::cout << "ok: standalone MIDI inputs, bend, mod wheel vibrato and routes, velocity amount, state\n";
 }

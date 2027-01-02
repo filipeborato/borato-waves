@@ -37,7 +37,7 @@ struct SynthParams
                          *distribution, *batch, *jumpStart, *keyTrack, *loop, *jitter, *pan, *window, *windowAmount, *windowSkew, *directionSpread, *pitchSpread, *lengthSpread, *gainSpread, *amountSpread, *skewSpread, *warpSpread, *warp1Type, *warp1Amount, *warp2Type, *warp2Amount; } grain {};
     std::atomic<bool>* spectralCompare = nullptr;
     bw::PerformanceState* performance = nullptr;
-    std::atomic<float> *bendUp = nullptr, *bendDown = nullptr, *vibrato = nullptr; // semitones, semitones, cents
+    std::atomic<float> *bendUp = nullptr, *bendDown = nullptr, *vibrato = nullptr, *velocityAmount = nullptr; // semitones, semitones, cents, 0..1
     bw::GrainClock clock; // tempo and ppq at the start of the block; transport true while the host plays
     struct SpectralParams { std::atomic<float> *position, *freeze, *speed, *pitch, *phaseLock, *transients, *stage1Type, *stage1Amount, *stage1Bypass, *stage2Type, *stage2Amount, *stage2Bypass, *order, *filterLow, *filterHigh, *filterShift, *filterOrder, *mix; } spectralParams {};
     const bw::SpectralFilterCurve* spectralFilterCurve = nullptr;
@@ -130,7 +130,7 @@ private:
     };
     std::array<RouteState, 16> routeStates;
     void updateModulation (bool reset);
-    juce::SmoothedValue<float> cutoff, resonance, subAmplitude, subPitch, noiseAmplitude, bend, modWheel, vibratoDepth, subEnabled, noiseEnabled, cutoff2, resonance2, filter2Enabled, fmDepth;
+    juce::SmoothedValue<float> cutoff, resonance, subAmplitude, subPitch, noiseAmplitude, bend, modWheel, vibratoDepth, velocityAmount, subEnabled, noiseEnabled, cutoff2, resonance2, filter2Enabled, fmDepth;
     float cachedCutoff = -1, cachedResonance = -1, cachedCutoff2 = -1, cachedResonance2 = -1;
     double fundamental = 440, vibratoPhase = 0, subPhase = 0, subFrequency = 220;
     float cachedSubPitch = 10000;

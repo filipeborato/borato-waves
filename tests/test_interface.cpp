@@ -225,6 +225,11 @@ static void testWheels()
     up->mouseWheelMove (mouseEvent (*up, 10, 10), scroll); assert (value ("bendUp") == 3);
     assert (processor.undo() && value ("bendUp") == 2);
 
+    findControl (editor, "SYNTH")->keyPressed (KeyPress (KeyPress::returnKey));
+    auto* amount = dynamic_cast<bw::ui::Dial*> (findControl (editor, "VEL > VOL"));
+    amount->keyPressed (KeyPress (KeyPress::homeKey)); assert (value ("velocityAmount") == 0);
+    assert (processor.undo() && value ("velocityAmount") == 1);
+
     // Dropping the mod wheel handle creates a route, also on a global effect, and leaves the vibrato alone.
     findControl (editor, "SYNTH")->keyPressed (KeyPress (KeyPress::returnKey));
     DragAndDropTarget::SourceDetails drop (var ("mod-source:10"), findControl (editor, "DRAG MOD WHEEL"), { 20, 8 });
