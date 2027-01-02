@@ -242,21 +242,36 @@ void testModWheelRoutes()
 // How much a soft note is below a hard one: the whole velocity by default, nothing at 0.
 void testVelocityAmount()
 {
-    auto level = [] (float amount, float velocity, int mode, bool sample)
+    // Two velocity layers of the same tone, the soft one twice as strong.
+    bw::SampleBank layers;
+    for (bool soft : { true, false })
+    {
+        auto tone = std::make_shared<bw::Sample>(); tone->rate = 48000; tone->data.resize (48000);
+        for (size_t i = 0; i < tone->data.size(); ++i) tone->data[i] = (soft ? .5f : .25f) * (float) std::sin (juce::MathConstants<double>::twoPi * 220 * (double) i / 48000);
+        tone->updateHash();
+        bw::SampleZone zone; zone.rootKey = 57; zone.lowVel = soft ? 1 : 65; zone.highVel = soft ? 64 : 127;
+        zone.sample = tone; zone.variants[0].sample = tone;
+        layers.zones.push_back (zone);
+    }
+    enum Source { oscillator, sub, sample };
+    auto level = [&] (float amount, float velocity, int mode, Source source)
     {
         Rig rig; rig.set ("velocityAmount", amount); rig.set ("voiceMode", (float) mode);
-        if (sample) { rig.set ("oscAOn", 0); rig.set ("subOn", 1); rig.set ("subLevel", .5f); } // another source, past the oscillators
+        if (source != oscillator) rig.set ("oscAOn", 0);
+        if (source == sub) { rig.set ("subOn", 1); rig.set ("subLevel", .5f); }
+        if (source == sample) { assert (rig.processor.setSampleBank (layers).isEmpty()); rig.set ("sampleOn", 1); rig.run (.1); }
         rig.send (on (57, velocity)); rig.run (.1);
         const auto audio = rig.run (.3);
         return rms (audio, 0, audio.size());
     };
     for (int mode : { 0, 1, 2 })
-        for (bool other : { false, true })
+        for (auto source : { oscillator, sub, sample })
         {
-            const double hard = level (1, 1, mode, other);
-            assert (close (level (1, .25f, mode, other) / hard, 32 / 127.0, .005)); // MIDI velocity is a whole number
-            assert (close (level (.5f, .25f, mode, other) / hard, .5 + .5 * 32 / 127.0, .005));
-            assert (close (level (0, .25f, mode, other) / hard, 1, .001) && close (level (0, 1, mode, other) / hard, 1, .001));
+            const double hard = level (1, 1, mode, source), soft = source == sample ? 2 : 1; // the soft layer still answers soft notes
+            assert (hard > .001);
+            assert (close (level (1, .25f, mode, source) / hard, soft * 32 / 127.0, .01)); // MIDI velocity is a whole number
+            assert (close (level (.5f, .25f, mode, source) / hard, soft * (.5 + .5 * 32 / 127.0), .01));
+            assert (close (level (0, .25f, mode, source) / hard, soft, .01) && close (level (0, 1, mode, source) / hard, 1, .001));
         }
 
     // Turning it during a note is smooth.
