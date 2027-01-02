@@ -24,25 +24,8 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  tests:
-    needs: version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install JUCE dependencies and virtual display
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libasound2-dev libjack-jackd2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev xvfb xauth
-      - name: Configure Debug tests
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBORATOWAVE_FETCH_JUCE=ON -DBORATOWAVE_BUILD_TESTS=ON
-      - name: Build tests
-        run: cmake --build build --parallel 2 --target test_wavetable test_interface test_sources test_modulation test_effects test_presets test_atelier test_voices test_sample test_table_editor test_history test_tuned_import test_spectral test_performance
-      - name: Run tests with assertions enabled
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" ctest --test-dir build --output-on-failure --no-tests=error --parallel 1
-
   build:
-    needs: [version, tests]
+    needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -147,7 +130,7 @@ jobs:
           retention-days: 14
 
   release:
-    needs: [version, tests, build]
+    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

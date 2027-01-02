@@ -32,7 +32,7 @@ Outputs are under `build/BoratoWave_artefacts/<configuration>/VST3` and `Standal
 Exactly two workflows:
 
 - `ci.yml`: PRs to main/master; Ubuntu 24.04 Release VST3 compilation only. No artifacts. A newer commit cancels the previous run for that PR.
-- `build-release-artifacts.yml`: only pushed `v*` tags; Windows x64, Linux x64, macOS arm64 and Intel Release builds, plus the complete Debug test suite on Ubuntu/Xvfb. The platform build matrix starts only after those tests pass, avoiding expensive builds when the Linux gate fails. No CPU benchmark gate on shared runners.
+- `build-release-artifacts.yml`: only pushed `v*` tags; Windows x64, Linux x64, macOS arm64 and Intel Release builds. It runs no tests: run the complete Debug suite locally before tagging.
 
 Release tags must exactly match `v` plus the version in `project(BoratoWave VERSION ...)`. A mismatch fails before builds start. Change that version deliberately for a new release, commit the intended source, then create and push its tag, for example for version 0.1.1:
 
@@ -43,7 +43,7 @@ git push origin v0.1.1
 
 A GitHub remote and Actions enabled on that repository are prerequisites. Do not reuse a release tag for different source. The workflow uses GITHUB_TOKEN; only the final release job has contents:write permission.
 
-Each platform uploads one Actions artifact (14-day retention) containing two archives, installation instructions and SHA-256 checksums. Eight archives reach a draft GitHub Release only after every build and test succeeds and every checksum passes. Download files from Actions or the Releases draft. Review the draft and test the packages in real hosts before publishing manually.
+Each platform uploads one Actions artifact (14-day retention) containing two archives, installation instructions and SHA-256 checksums. Eight archives reach a draft GitHub Release only after every build succeeds and every checksum passes. Download files from Actions or the Releases draft. Review the draft and test the packages in real hosts before publishing manually.
 
 Windows archives use ZIP; macOS ZIPs preserve bundles using ditto; Linux TAR.GZ preserves executable permissions. macOS binaries are ad-hoc signed and architecture-checked, not notarized. Windows binaries are unsigned. Gatekeeper/SmartScreen may require user intervention. Linux packages target Ubuntu 24.04, not arbitrary older glibc distributions. A successful build is not proof of audio-device/DAW compatibility.
 

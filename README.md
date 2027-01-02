@@ -46,8 +46,8 @@ Rescan plugins in your DAW and load Borato Waves on a MIDI instrument track. In 
 ## Automated builds
 
 - **Pull requests to main/master:** VST3 compilation on Ubuntu.
-- **Version tags matching `v*`:** VST3 and Standalone builds for Windows x64, Linux x64, macOS Apple Silicon, and macOS Intel, plus Debug tests on Ubuntu.
-- Packages and checksums are collected in a draft release only after validation succeeds.
+- **Version tags matching `v*`:** VST3 and Standalone builds for Windows x64, Linux x64, macOS Apple Silicon, and macOS Intel.
+- Packages and checksums are collected in a draft release only after every build succeeds.
 
 The tag must match the version declared in CMake. See [BUILDING.md](BUILDING.md) for the release procedure.
 
