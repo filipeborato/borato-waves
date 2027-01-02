@@ -1,4 +1,5 @@
 #include "Controls.h"
+#include "../Modulation.h"
 
 namespace bw::ui
 {
@@ -66,6 +67,8 @@ String Dial::valueText() const
     if (id.endsWith ("Detune")) return String (plainValue, 1) + " ct";
     if (id.endsWith ("Phase")) return String (plainValue, 0) + " deg";
     if (id.endsWith ("Rate")) return String (plainValue, 2) + " Hz";
+    if (id == "bendUp" || id == "bendDown") return String (plainValue, 0) + " st";
+    if (id == "modWheelVibrato") return String (plainValue, 0) + " ct";
     if (id == "internalBpm") return String (plainValue, 1) + " BPM";
     if (id.endsWith ("Pitch") || id == "grainPitchSpread" || id == "spectralFilterShift") return String (plainValue, 1) + " st";
     if (id.endsWith ("Fine")) return String (plainValue, 1) + " ct";
@@ -116,7 +119,7 @@ bool Dial::isInterestedInDragSource (const SourceDetails& details)
 {
     const auto description = details.description.toString();
     const int source = description.fromFirstOccurrenceOf (":", false, false).getIntValue();
-    return onModulationDrop && description.startsWith ("mod-source:") && source >= 1 && source <= 9 && source != 7 && source != 8;
+    return onModulationDrop && description.startsWith ("mod-source:") && source >= 1 && source <= bw::kModWheelSource && source != 7 && source != 8;
 }
 void Dial::itemDropped (const SourceDetails& details)
 {
@@ -140,15 +143,21 @@ void Dial::complete (float v)
     endDrag(); attachment.setValueAsCompleteGesture (parameter.convertFrom0to1 (jlimit (0.0f, 1.0f, v)));
 }
 void Dial::mouseDoubleClick (const MouseEvent&) { complete (parameter.getDefaultValue()); }
+// A whole-number parameter moves at least one unit; a smaller step would round back.
+static float stepSize (const RangedAudioParameter& parameter, const ModifierKeys& mods)
+{
+    const float unit = dynamic_cast<const AudioParameterInt*> (&parameter) != nullptr ? 1.0f / (float) (parameter.getNumSteps() - 1) : 0.0f;
+    return jmax (unit, mods.isShiftDown() ? 0.001f : 0.01f);
+}
 void Dial::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
 {
     const auto delta = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
-    if (delta != 0.0f) complete (normalised() + (delta > 0 ? 1.0f : -1.0f) * (e.mods.isShiftDown() ? 0.001f : 0.01f));
+    if (delta != 0.0f) complete (normalised() + (delta > 0 ? 1.0f : -1.0f) * stepSize (parameter, e.mods));
 }
 bool Dial::keyPressed (const KeyPress& k)
 {
     const auto code = k.getKeyCode();
-    const float step = k.getModifiers().isShiftDown() ? 0.001f : 0.01f;
+    const float step = stepSize (parameter, k.getModifiers());
     if (code == KeyPress::upKey || code == KeyPress::rightKey) complete (normalised() + step);
     else if (code == KeyPress::downKey || code == KeyPress::leftKey) complete (normalised() - step);
     else if (code == KeyPress::homeKey) complete (0);
@@ -156,6 +165,94 @@ bool Dial::keyPressed (const KeyPress& k)
     else if (code == KeyPress::returnKey) complete (parameter.getDefaultValue());
     else return false;
     return true;
+}
+Wheel::Wheel (Kind k, const String& title, std::atomic<float>& v) : kind (k), value (v), shown (v.load())
+{
+    setTitle (title);
+    setDescription (kind == Kind::pitch ? "Drag to bend; returns to the centre. Up and down arrows bend while held."
+                                        : "Drag vertically. Arrow keys adjust, Home and End jump to the limits.");
+    setWantsKeyboardFocus (true);
+    setMouseClickGrabsKeyboardFocus (false); // notes held on the computer keyboard keep sounding
+    setMouseCursor (MouseCursor::UpDownResizeCursor);
+    startTimerHz (30);
+}
+Wheel::~Wheel() { letGo(); }
+void Wheel::move (float v)
+{
+    held = true;
+    value.store (jlimit (lowest(), 1.0f, v), std::memory_order_relaxed);
+    timerCallback();
+}
+void Wheel::letGo()
+{
+    if (held && kind == Kind::pitch) value.store (0, std::memory_order_relaxed);
+    held = dragging = false;
+    repaint();
+}
+void Wheel::timerCallback()
+{
+    const float now = value.load (std::memory_order_relaxed);
+    if (now == shown) return;
+    shown = now; repaint();
+    if (auto* handler = getAccessibilityHandler()) handler->notifyAccessibilityEvent (AccessibilityEvent::valueChanged);
+}
+void Wheel::mouseDown (const MouseEvent& e)
+{
+    if (! e.mods.isLeftButtonDown()) return;
+    dragging = true; dragStart = value.load (std::memory_order_relaxed);
+}
+void Wheel::mouseDrag (const MouseEvent& e)
+{
+    if (dragging) move (dragStart - (float) e.getDistanceFromDragStartY() * (1 - lowest()) / (float) jmax (1, getHeight() - 14));
+}
+void Wheel::mouseUp (const MouseEvent&) { letGo(); }
+void Wheel::focusLost (FocusChangeType) { letGo(); }
+bool Wheel::keyPressed (const KeyPress& k)
+{
+    const int code = k.getKeyCode();
+    const float now = value.load (std::memory_order_relaxed);
+    if (code == KeyPress::upKey) move (now + .1f);
+    else if (code == KeyPress::downKey) move (now - .1f);
+    else if (code == KeyPress::endKey) move (1);
+    else if (code == KeyPress::homeKey) move (lowest());
+    else if (code == KeyPress::returnKey) move (0);
+    else return false;
+    return true;
+}
+bool Wheel::keyStateChanged (bool)
+{
+    if (kind != Kind::pitch || ! held || dragging) return false;
+    for (int code : { KeyPress::upKey, KeyPress::downKey, KeyPress::homeKey, KeyPress::endKey })
+        if (KeyPress::isKeyCurrentlyDown (code)) return false;
+    letGo();
+    return true;
+}
+void Wheel::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (1);
+    const auto accent = kind == Kind::pitch ? mint : violet;
+    g.setGradientFill (ColourGradient (Colour (0xff11181a), r.getTopLeft(), Colour (0xff354145), r.getCentre(), false));
+    g.fillRoundedRectangle (r, 5);
+    g.setColour (hasKeyboardFocus (false) ? accent : border); g.drawRoundedRectangle (r, 5, 1);
+    const float t = (shown - lowest()) / (1 - lowest());
+    const float y = r.getBottom() - 6 - t * (r.getHeight() - 12);
+    if (kind == Kind::pitch) { g.setColour (border); g.drawHorizontalLine (roundToInt (r.getCentreY()), r.getX() + 4, r.getRight() - 4); }
+    g.setColour (accent); g.fillRoundedRectangle (r.getX() + 4, y - 2.5f, r.getWidth() - 8, 5, 2);
+}
+std::unique_ptr<AccessibilityHandler> Wheel::createAccessibilityHandler()
+{
+    struct Value final : AccessibilityRangedNumericValueInterface
+    {
+        explicit Value (Wheel& w) : wheel (w) {}
+        bool isReadOnly() const override { return false; }
+        double getCurrentValue() const override { return wheel.value.load (std::memory_order_relaxed); }
+        // Assistive tools send no release, so a bend set this way holds until it is set back or focus leaves.
+        void setValue (double v) override { wheel.move ((float) v); }
+        AccessibleValueRange getRange() const override { return { { wheel.lowest(), 1.0 }, .1 }; }
+        Wheel& wheel;
+    };
+    return std::make_unique<AccessibilityHandler> (*this, AccessibilityRole::slider, AccessibilityActions{},
+                                                   AccessibilityHandler::Interfaces { std::make_unique<Value> (*this) });
 }
 Piano::Piano (MidiKeyboardState& s) : state (s)
 {

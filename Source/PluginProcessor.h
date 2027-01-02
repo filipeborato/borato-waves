@@ -36,6 +36,8 @@ struct SynthParams
                          *densityMode, *densityDivision, *overlap, *lengthMode, *lengthDivision, *lengthPercent,
                          *distribution, *batch, *jumpStart, *keyTrack, *loop, *jitter, *pan, *window, *windowAmount, *windowSkew, *directionSpread, *pitchSpread, *lengthSpread, *gainSpread, *amountSpread, *skewSpread, *warpSpread, *warp1Type, *warp1Amount, *warp2Type, *warp2Amount; } grain {};
     std::atomic<bool>* spectralCompare = nullptr;
+    bw::PerformanceState* performance = nullptr;
+    std::atomic<float> *bendUp = nullptr, *bendDown = nullptr, *vibrato = nullptr, *velocityAmount = nullptr; // semitones, semitones, cents, 0..1
     bw::GrainClock clock; // tempo and ppq at the start of the block; transport true while the host plays
     struct SpectralParams { std::atomic<float> *position, *freeze, *speed, *pitch, *phaseLock, *transients, *stage1Type, *stage1Amount, *stage1Bypass, *stage2Type, *stage2Amount, *stage2Bypass, *order, *filterLow, *filterHigh, *filterShift, *filterOrder, *mix; } spectralParams {};
     const bw::SpectralFilterCurve* spectralFilterCurve = nullptr;
@@ -64,7 +66,8 @@ public:
     bool canPlaySound (juce::SynthesiserSound* s) override { return dynamic_cast<WaveSound*> (s) != nullptr; }
     void startNote (int note, float velocity, juce::SynthesiserSound*, int) override;
     void stopNote (float, bool allowTailOff) override;
-    void pitchWheelMoved (int value) override;
+    // Voices read bw::PerformanceState instead: JUCE delivers these only to notes of the same MIDI channel.
+    void pitchWheelMoved (int) override {}
     void controllerMoved (int, int) override {}
     void renderNextBlock (juce::AudioBuffer<float>&, int start, int num) override;
     // Mono/legato: the next startNote glides from the current pitch; legato changes pitch without retriggering.
@@ -127,9 +130,9 @@ private:
     };
     std::array<RouteState, 16> routeStates;
     void updateModulation (bool reset);
-    juce::SmoothedValue<float> cutoff, resonance, subAmplitude, subPitch, noiseAmplitude, bend, subEnabled, noiseEnabled, cutoff2, resonance2, filter2Enabled, fmDepth;
+    juce::SmoothedValue<float> cutoff, resonance, subAmplitude, subPitch, noiseAmplitude, bend, modWheel, vibratoDepth, velocityAmount, subEnabled, noiseEnabled, cutoff2, resonance2, filter2Enabled, fmDepth;
     float cachedCutoff = -1, cachedResonance = -1, cachedCutoff2 = -1, cachedResonance2 = -1;
-    double fundamental = 440, subPhase = 0, subFrequency = 220;
+    double fundamental = 440, vibratoPhase = 0, subPhase = 0, subFrequency = 220;
     float cachedSubPitch = 10000;
     uint32_t noiseState = 0x12345678u;
     float velocity = 0;
@@ -181,6 +184,8 @@ public:
     void noteOff (int channel, int note, float velocity, bool allowTailOff) override;
     void allNotesOff (int channel, bool allowTailOff) override;
     void handleSustainPedal (int channel, bool isDown) override;
+    void handlePitchWheel (int channel, int value) override;
+    void handleController (int channel, int controller, int value) override;
 
 private:
     void play (int channel, int note);
@@ -230,6 +235,8 @@ public:
     }
     const bw::Wavetable& currentWavetable (bool oscillatorB = false) const { return wavetableBank[selectedTable (oscillatorB)]; }
     juce::MidiKeyboardState keyboardState;
+    bw::PerformanceState performance;
+    juce::String lastMidiText () const; // "Pitch bend / ch 2 / +1200", empty before any message
     // Audio publishes block peaks; the UI owns display ballistics.
     std::array<std::atomic<float>, 2> outputPeak {};
     float compressorReduction() const { return effects.gainReduction.load (std::memory_order_relaxed); }

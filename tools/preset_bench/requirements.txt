@@ -1,0 +1,4 @@
+numpy
+# Serum 2 presets are CBOR inside zstd; neither is in the standard library. Only reading those presets needs them.
+cbor2
+zstandard

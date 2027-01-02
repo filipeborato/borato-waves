@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(BoratoWave VERSION 0.1.0 LANGUAGES C CXX)
+project(BoratoWave VERSION 0.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(JUCE_DIR "C:/JUCE" CACHE PATH "JUCE checkout")
 option(BORATOWAVE_FETCH_JUCE "Download the pinned JUCE revision" OFF)
 option(BORATOWAVE_BUILD_TESTS "Build and register the offline test suite" ON)
+option(BORATOWAVE_BUILD_BENCH "Build the local preset comparison bench (tools/preset_bench)" OFF)
 
 if(BORATOWAVE_FETCH_JUCE)
     include(FetchContent)
@@ -35,6 +36,10 @@ target_sources(BoratoWave PRIVATE Source/PluginProcessor.cpp Source/PluginEditor
     Source/UI/TableEditor.cpp Source/UI/SamplePanel.cpp Source/UI/ImportDialog.cpp
     Source/Library/borato_preset_search.cpp Source/FactoryPresets.cpp)
 target_compile_definitions(BoratoWave PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+
+# The Standalone opens MIDI inputs by itself, which JUCE's default desktop app does not do.
+target_sources(BoratoWave_Standalone PRIVATE Source/Standalone/StandaloneApp.cpp)
+target_compile_definitions(BoratoWave_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
 
 # Match Borato Morphium: use JUCE's bundled ASIO headers on Windows.
 # PUBLIC keeps the shared audio-device module and Standalone wrapper consistent.
@@ -113,8 +118,28 @@ if(BORATOWAVE_BUILD_TESTS)
     target_include_directories(test_spectral PRIVATE Source)
     target_link_libraries(test_spectral PRIVATE BoratoWave juce::juce_audio_utils juce::juce_dsp)
 
-    foreach(test_name IN ITEMS wavetable interface sources modulation effects presets atelier voices sample table_editor history tuned_import spectral)
+    juce_add_console_app(test_performance)
+    target_sources(test_performance PRIVATE tests/test_performance.cpp)
+    target_include_directories(test_performance PRIVATE Source)
+    target_link_libraries(test_performance PRIVATE BoratoWave juce::juce_audio_utils juce::juce_dsp)
+
+    foreach(test_name IN ITEMS wavetable interface sources modulation effects presets atelier voices sample table_editor history tuned_import spectral performance)
         add_test(NAME ${test_name} COMMAND $<TARGET_FILE:test_${test_name}>)
         set_tests_properties(${test_name} PROPERTIES TIMEOUT 1800)
     endforeach()
+    add_test(NAME presets_wheel COMMAND $<TARGET_FILE:test_presets> --wheel)
+    add_test(NAME presets_engines COMMAND $<TARGET_FILE:test_presets> --engines)
+    set_tests_properties(presets_wheel presets_engines PROPERTIES TIMEOUT 1800)
+endif()
+
+if(BORATOWAVE_BUILD_BENCH)
+    juce_add_console_app(preset_bench_host)
+    target_sources(preset_bench_host PRIVATE tools/preset_bench/host.cpp)
+    target_compile_definitions(preset_bench_host PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(preset_bench_host PRIVATE juce::juce_audio_utils)
+
+    juce_add_console_app(preset_bench_export)
+    target_sources(preset_bench_export PRIVATE tools/preset_bench/export.cpp)
+    target_include_directories(preset_bench_export PRIVATE Source)
+    target_link_libraries(preset_bench_export PRIVATE BoratoWave juce::juce_audio_utils juce::juce_dsp)
 endif()

@@ -48,7 +48,7 @@ public:
         {
             borato::PresetInfo info;
             info.name = presets[(size_t) i].name; info.category = presets[(size_t) i].category; info.author = "Borato";
-            info.description = presets[(size_t) i].description; info.tags = StringArray::fromTokens (presets[(size_t) i].tags, false);
+            info.description = String (presets[(size_t) i].description) + "\nMod wheel: " + presets[(size_t) i].modWheel + "."; info.tags = StringArray::fromTokens (presets[(size_t) i].tags, false);
             add (info, i);
         }
         factoryCount = (int) entries.size();
@@ -192,8 +192,11 @@ public:
           onA (p.apvts, "oscAOn", "A"), onB (p.apvts, "oscBOn", "B"), subOn (p.apvts, "subOn", "SUB"), noiseOn (p.apvts, "noiseOn", "NOISE"),
           cutoff (p.apvts, "cutoff", "CUTOFF", coral), reso (p.apvts, "reso", "RESONANCE", coral),
           attack (p.apvts, "attack", "ATTACK", blue), decay (p.apvts, "decay", "DECAY", blue),
-          sustain (p.apvts, "sustain", "SUSTAIN", blue), release (p.apvts, "release", "RELEASE", blue),
-          gain (p.apvts, "gain", "MASTER"), piano (p.keyboardState), meter (p),
+          sustain (p.apvts, "sustain", "SUSTAIN", blue), release (p.apvts, "release", "RELEASE", blue), velocityAmount (p.apvts, "velocityAmount", "VEL > VOL", blue),
+          gain (p.apvts, "gain", "MASTER"), piano (p.keyboardState),
+          pitchWheel (Wheel::Kind::pitch, "Pitch wheel", p.performance.bend), modWheel (Wheel::Kind::mod, "Mod wheel", p.performance.mod), dragModWheel ("MOD", bw::kModWheelSource),
+          vibrato (p.apvts, "modWheelVibrato", "VIBRATO", violet), bendUp (p.apvts, "bendUp", "BEND UP"), bendDown (p.apvts, "bendDown", "BEND DOWN"),
+          meter (p),
           preset ("Init / Pure wave", [this] { showBrowser (true); }),
           previous ("<", [this] { stepPreset (-1); }), next (">", [this] { stepPreset (1); }),
           flat ("2D", [this] { setWaveView (true); }), stack ("3D", [this] { setWaveView (false); }),
@@ -243,7 +246,7 @@ public:
     {
         setOpaque (true);
         for (Component* c : std::initializer_list<Component*> { &wt, &env, &filter, &lfo, &wtPos, &level, &cutoff, &reso,
-             &attack, &decay, &sustain, &release, &gain, &piano, &meter, &preset, &previous, &next, &flat, &stack,
+             &attack, &decay, &sustain, &release, &velocityAmount, &gain, &piano, &pitchWheel, &modWheel, &dragModWheel, &vibrato, &meter, &preset, &previous, &next, &flat, &stack,
              &fftView, &tableSelector, &tablePrevious, &tableNext, &octaveDown, &octaveUp,
              &wtB, &wtPosB, &levelB, &pitchA, &fineA, &panA, &pitchB, &fineB, &panB, &subLevel, &subOctave, &noiseLevel,
              &onA, &onB, &subOn, &noiseOn, &flatB, &stackB, &fftB, &selectorB, &previousB, &nextB,
@@ -266,6 +269,8 @@ public:
              &compOn, &compThreshold, &compRatio, &compAttack, &compRelease, &compMakeup, &filterType, &filter2Type, &filterRouting, &routeA, &routeB, &routeSub, &routeNoise, &distMode, &delayDivision,
              &importA, &importB, &filterTab1, &filterTab2, &env2Attack, &env2Decay, &env2Sustain, &env2Release, &envTab1, &envTab2, &dragEnv2 })
             addChildComponent (c);
+        dragModWheel.setTitle ("DRAG MOD WHEEL"); about.setTitle ("ABOUT");
+        addChildComponent (bendUp); addChildComponent (bendDown);
         addChildComponent (matrix);
         addChildComponent (tableEditor);
         addChildComponent (samplePanel);
@@ -382,8 +387,7 @@ public:
         subLevel.setBounds (1044, 563, 78, 81); subOctave.setBounds (1126, 563, 78, 81);
         noiseLevel.setBounds (1044, 651, 78, 81);
         env.setBounds (34, 570, 420, 80);
-        attack.setBounds (34, 682, 100, 83); decay.setBounds (140, 682, 100, 83);
-        sustain.setBounds (246, 682, 100, 83); release.setBounds (352, 682, 100, 83);
+        { int x = 34; for (auto* d : { &attack, &decay, &sustain, &release, &velocityAmount }) { d->setBounds (x, 682, 80, 83); x += 85; } }
         env2Attack.setBounds (34, 682, 100, 83); env2Decay.setBounds (140, 682, 100, 83);
         env2Sustain.setBounds (246, 682, 100, 83); env2Release.setBounds (352, 682, 100, 83);
         envTab1.setBounds (262, 538, 92, 24); envTab2.setBounds (360, 538, 92, 24);
@@ -392,7 +396,10 @@ public:
         matrix.setBounds (20, 144, 1200, 654);
         tableEditor.setBounds (20, 144, 1200, 654);
         samplePanel.setBounds (20, 144, 1200, 654);
-        piano.setBounds (164, 831, 1042, 72);
+        pitchWheel.setBounds (168, 818, 38, 66); modWheel.setBounds (224, 818, 38, 66); dragModWheel.setBounds (216, 887, 54, 18);
+        vibrato.setBounds (276, 820, 64, 84);
+        bendUp.setBounds (820, 458, 90, 88); bendDown.setBounds (920, 458, 90, 88);
+        piano.setBounds (352, 831, 854, 72);
         octaveDown.setBounds (34, 872, 28, 28); octaveUp.setBounds (116, 872, 28, 28);
         for (int i = 0; i < (int) fxButtons.size(); ++i) fxButtons[(size_t) i]->setBounds (38, 239 + i * 54, 242, 42);
         browser.setBounds (getLocalBounds());
@@ -427,7 +434,8 @@ public:
         label (g, "PERFORM", { 34, 824, 112, 19 }, 10, mint, Justification::centredLeft, true);
         label (g, "OCTAVE", { 34, 848, 112, 17 }, 9, muted);
         label (g, String (piano.octave()), { 65, 874, 48, 24 }, 12, text, Justification::centred);
-        label (g, "CLICK KEYS TO PLAY  /  A W S E D F T G Y H U J K", { 164, 813, 700, 16 }, 8, muted);
+        label (g, "CLICK KEYS TO PLAY  /  A W S E D F T G Y H U J K", { 352, 813, 700, 16 }, 8, muted);
+        label (g, "+" + String (roundToInt (raw ("bendUp"))) + " / -" + String (roundToInt (raw ("bendDown"))), { 160, 887, 54, 18 }, 10, muted, Justification::centred);
         g.setColour (mint); g.fillEllipse (24, 924, 5, 5);
         label (g, status, { 36, 917, 800, 18 }, 9, mint);
 
@@ -536,11 +544,11 @@ private:
     float sweep (float t, float offset) const { return raw ("chorusDepth") * std::sin (MathConstants<float>::twoPi * (2 * t + offset)); }
     void paintGlobal (Graphics& g)
     {
-        section (g, { 20, 144, 1200, 654 }, "ABOUT", "0.1", mint);
+        section (g, { 20, 144, 1200, 654 }, "ABOUT", JucePlugin_VersionString, mint);
         label (g, "An instrument made to evolve.", { 48, 193, 1120, 40 }, 29, text);
         const StringArray titles { "VOICE ENGINE", "WAVETABLE", "INTERFACE" };
         const StringArray values { "16 voices", "8 tables", "100% vector" };
-        const StringArray details { "Poly, mono or legato / glide / bend +/-2 st", "A/B with FM / editor / sample / sub / noise", "Custom controls / scalable drawing" };
+        const StringArray details { "Poly, mono or legato / glide / pitch bend", "A/B with FM / editor / sample / sub / noise", "Custom controls / scalable drawing" };
         for (int i = 0; i < 3; ++i)
         {
             Rectangle<int> r (48 + i * 386, 261, 362, 132);
@@ -550,11 +558,14 @@ private:
             label (g, details[i], { r.getX() + 18, r.getY() + 91, 326, 23 }, 12, muted);
         }
         label (g, "PLAY & EXPLORE", { 48, 428, 520, 22 }, 11, mint, Justification::centredLeft, true);
+        label (g, "PITCH BEND RANGE", { 820, 428, 360, 22 }, 11, mint, Justification::centredLeft, true);
+        label (g, "LAST MIDI MESSAGE", { 820, 596, 360, 18 }, 10, muted);
+        label (g, lastMidi.isEmpty() ? String ("Nothing received yet") : lastMidi, { 820, 617, 360, 25 }, 14, text);
         label (g, "Drag a knob vertically. Hold Shift for precise adjustments.", { 48, 463, 700, 26 }, 14, text);
         label (g, "Double click to reset. Use Tab and arrow keys to navigate controls.", { 48, 495, 800, 26 }, 14, text);
         label (g, "Click the keyboard, then play with A W S E D F T G Y H U J K.", { 48, 527, 800, 26 }, 14, text);
         label (g, "The host saves your sound. Save your own presets from the patch library in the top bar.", { 48, 559, 960, 26 }, 14, text);
-        badge (g, "VERSION 0.1", { 48, 617, 120, 25 }, mint);
+        badge (g, "VERSION " JucePlugin_VersionString, { 48, 617, 120, 25 }, mint);
         label (g, "Custom interface / first edition", { 188, 617, 650, 25 }, 12, muted);
     }
     void selectPage (int index)
@@ -563,12 +574,13 @@ private:
         for (int i = 0; i < (int) tabs.size(); ++i) tabs[(size_t) i]->setSelected (page == tabPages[(size_t) i]);
         about.setSelected (page == 3);
         for (Component* c : std::initializer_list<Component*> { &wt, &env, &filter, &lfo, &wtPos, &level, &cutoff, &reso,
-             &attack, &decay, &sustain, &release, &flat, &stack, &fftView, &tableSelector, &tablePrevious, &tableNext,
+             &attack, &decay, &sustain, &release, &velocityAmount, &flat, &stack, &fftView, &tableSelector, &tablePrevious, &tableNext,
              &wtB, &wtPosB, &levelB, &pitchA, &fineA, &panA, &pitchB, &fineB, &panB, &subLevel, &subOctave, &noiseLevel,
              &onA, &onB, &subOn, &noiseOn, &flatB, &stackB, &fftB, &selectorB, &previousB, &nextB,
              &warpOnA, &warpOnB, &warpA, &warpB, &fmDepth }) c->setVisible (page == 0);
         for (auto& fx : fxButtons) fx->setVisible (page == 1);
         for (auto& dial : unisonDials) dial->setVisible (page == 0);
+        bendUp.setVisible (page == 3); bendDown.setVisible (page == 3);
         matrix.setVisible (page == 2);
         tableEditor.setVisible (page == 4);
         samplePanel.setVisible (page == 5);
@@ -582,7 +594,7 @@ private:
         for (auto* c : List { &importA, &importB, &routeA, &routeB, &routeSub, &routeNoise, &filterRouting, &filterTab1, &filterTab2 }) c->setVisible (synth);
         for (auto* c : List { &filterType, &cutoff, &reso }) c->setVisible (synth && filterPage == 0);
         for (auto* c : List { &envTab1, &envTab2 }) c->setVisible (synth);
-        for (auto* c : List { &attack, &decay, &sustain, &release }) c->setVisible (synth && envelopePage == 0);
+        for (auto* c : List { &attack, &decay, &sustain, &release, &velocityAmount }) c->setVisible (synth && envelopePage == 0);
         for (auto* c : List { &env2Attack, &env2Decay, &env2Sustain, &env2Release, &dragEnv2 }) c->setVisible (synth && envelopePage == 1);
         envTab1.setSelected (envelopePage == 0); envTab2.setSelected (envelopePage == 1);
         env.setEnvelopeIndex (envelopePage);
@@ -838,6 +850,13 @@ private:
             if (const auto caption = fxNames[(int) i] + (raw (fxEnables[i]) >= .5f ? "   ON" : ""); fxButtons[i]->getText() != caption)
                 fxButtons[i]->setText (caption);
         if (page == 1 && (selectedFx <= 1 || selectedFx >= 4)) repaint (346, 296, 840, 166);
+        if (const auto message = processor.lastMidiText(); message != lastMidi)
+        {
+            lastMidi = message;
+            if (page == 3) repaint (820, 596, 360, 50);
+        }
+        if (const int range = roundToInt (raw ("bendUp")) * 100 + roundToInt (raw ("bendDown")); range != shownRange)
+        { shownRange = range; repaint (160, 887, 54, 18); }
         undoButton.setAlpha (processor.canUndo() ? 1.0f : .4f);
         redoButton.setAlpha (processor.canRedo() ? 1.0f : .4f);
         if (statusUntil != 0 && Time::getMillisecondCounter() > statusUntil)
@@ -857,13 +876,18 @@ private:
     MatrixPanel matrix;
     Dial wtPos, level, wtPosB, levelB, pitchA, fineA, panA, pitchB, fineB, panB, subLevel, subOctave, noiseLevel;
     ParameterToggle onA, onB, subOn, noiseOn;
-    Dial cutoff, reso, attack, decay, sustain, release, gain;
+    Dial cutoff, reso, attack, decay, sustain, release, velocityAmount, gain;
     Piano piano;
+    Wheel pitchWheel, modWheel;
+    SourceHandle dragModWheel;
+    Dial vibrato, bendUp, bendDown;
+    String lastMidi;
+    int shownRange = -1;
     Meter meter;
     Action preset, previous, next, flat, stack, fftView, tableSelector, tablePrevious, tableNext, flatB, stackB, fftB, selectorB, previousB, nextB, octaveDown, octaveUp;
     std::vector<std::unique_ptr<Action>> tabs, fxButtons;
     static constexpr std::array<int, 5> tabPages { 0, 1, 2, 4, 5 };
-    Action about { "ABOUT  0.1", [this] { selectPage (page == 3 ? 0 : 3); } };
+    Action about { "ABOUT  " JucePlugin_VersionString, [this] { selectPage (page == 3 ? 0 : 3); } };
     Action undoButton { "UNDO", [this] { step (false); } }, redoButton { "REDO", [this] { step (true); } };
     std::vector<std::unique_ptr<Dial>> unisonDials;
     std::vector<Dial*> modulationDials;

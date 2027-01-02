@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Escuta às cegas</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; background: #11181a; color: #e8efed; }
+  button, textarea { font: inherit; color: inherit; background: #1d282b; border: 1px solid #47575a; border-radius: 6px; padding: .5rem .9rem; }
+  button { cursor: pointer; } button[aria-pressed=true] { background: #8ce4c0; color: #10201a; border-color: #8ce4c0; }
+  button:disabled { opacity: .4; cursor: default; } :focus-visible { outline: 2px solid #8ce4c0; outline-offset: 2px; }
+  fieldset { border: 0; padding: 0; margin: 1.2rem 0; display: flex; flex-wrap: wrap; gap: .5rem; } legend { margin-bottom: .4rem; }
+  audio, textarea { width: 100%; box-sizing: border-box; } nav { display: flex; justify-content: space-between; margin: 1.2rem 0; }
+  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #2c3a3d; }
+  #error { color: #ffab91; }
+</style>
+<main id="main">
+  <h1>Trecho <span id="number"></span></h1>
+  <p id="category"></p>
+  <audio id="player" controls></audio>
+  <fieldset id="scores"><legend>Qualidade geral (1 = ruim, 5 = excelente). Teclas 1 a 5; espaço toca e pausa.</legend></fieldset>
+  <fieldset id="flags"><legend>Problemas</legend></fieldset>
+  <label for="comment">Comentário</label>
+  <textarea id="comment" rows="2"></textarea>
+  <p id="error" role="alert"></p>
+  <nav><button id="back">Anterior</button><button id="next">Salvar e seguir</button></nav>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let session, at = 0, score = 0;
+function pressed(button, on) { button.setAttribute("aria-pressed", on); }
+function choose(value) { score = value; [...$("scores").querySelectorAll("button")].forEach((b, i) => pressed(b, i + 1 === value)); $("next").disabled = !value; }
+function show(i) {
+  at = i;
+  const old = session.answers[i] || { score: 0, flags: [], comment: "" };
+  $("number").textContent = `${i + 1} de ${session.clips.length}`;
+  $("category").textContent = `Categoria: ${session.clips[i]}`;
+  $("player").src = `/clip/${i}.wav`;
+  $("player").play().catch(() => {});
+  choose(old.score);
+  for (const b of $("flags").querySelectorAll("button")) pressed(b, old.flags.includes(b.textContent));
+  $("comment").value = old.comment;
+  $("back").disabled = i === 0;
+}
+async function save() {
+  const flags = [...$("flags").querySelectorAll("[aria-pressed=true]")].map(b => b.textContent);
+  const clip = at, answer = { clip, score, flags, comment: $("comment").value };
+  $("next").disabled = $("back").disabled = true; // a second click would score the next clip
+  try {
+    const reply = await fetch("/score", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer) });
+    if (!reply.ok) throw new Error(reply.status);
+  } catch (e) { $("error").textContent = "A nota não foi salva. Confira se o programa ainda está aberto e tente de novo."; $("next").disabled = false; $("back").disabled = clip === 0; return; }
+  $("error").textContent = "";
+  session.answers[clip] = answer;
+  const missing = session.clips.findIndex((_, i) => !session.answers[i]);
+  if (missing < 0) reveal(); else show(clip + 1 < session.clips.length && !session.answers[clip + 1] ? clip + 1 : missing);
+}
+async function reveal() {
+  const clips = await (await fetch("/reveal")).json(), table = document.createElement("table");
+  table.innerHTML = "<tr><th>Trecho<th>Nota<th>Origem<th>Preset<th>Problemas</tr>";
+  clips.forEach((c, i) => {
+    const row = table.insertRow();
+    for (const text of [`${i + 1}${c.repeat ? " (repetido)" : ""}`, c.score, c.take, `${c.category} / ${c.preset}`, [...c.flags, c.comment].filter(Boolean).join(", ")]) row.insertCell().textContent = text;
+  });
+  const title = document.createElement("h1"); title.textContent = "Sessão concluída";
+  $("main").replaceChildren(title, table);
+}
+(async () => {
+  session = await (await fetch("/session")).json();
+  for (let i = 1; i <= 5; ++i) { const b = document.createElement("button"); b.textContent = i; b.onclick = () => choose(i); $("scores").append(b); }
+  for (const f of session.flags) { const b = document.createElement("button"); b.textContent = f; b.onclick = () => pressed(b, b.getAttribute("aria-pressed") !== "true"); $("flags").append(b); }
+  $("next").onclick = save; $("back").onclick = () => show(at - 1);
+  document.addEventListener("keydown", e => {
+    if (e.target === $("comment") || e.ctrlKey || e.altKey || e.metaKey) return;
+    if ("12345".includes(e.key)) choose(+e.key);
+    else if (e.key === " " && e.target.tagName !== "BUTTON" && e.target !== $("player")) { e.preventDefault(); $("player").paused ? $("player").play() : $("player").pause(); }
+  });
+  const missing = session.clips.findIndex((_, i) => !session.answers[i]);
+  if (missing < 0) reveal(); else show(missing);
+})();
+</script>
+</html>

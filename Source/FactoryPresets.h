@@ -30,6 +30,7 @@ struct FactoryPreset
     std::array<const char*, 2> tableNames { "", "" };
     std::shared_ptr<const Sample> sample {};
     std::shared_ptr<const SampleBank> sampleBank {};
+    const char* modWheel = ""; // what the mod wheel does, shown with the description
 
     LfoCurve curve (int index) const { return curves[(size_t) index].value_or (LfoCurve::factory (lfoShapes[(size_t) index])); }
 };

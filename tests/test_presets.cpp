@@ -346,21 +346,73 @@ double holdNotes (WaveProcessor& p, int notes, float velocity, int frames, std::
     return peak;
 }
 
+// Each preset says what the mod wheel does, and the wheel does it. At rest the wheel leaves the patch alone.
+bool checkModWheel (int index)
+{
+    const auto& preset = bw::factoryPresets()[(size_t) index];
+    const String category (preset.category);
+    assert (String (preset.modWheel).isNotEmpty());
+    auto render = [&] (int wheel, bool removed)
+    {
+        WaveProcessor p;
+        p.loadFactoryPreset (index);
+        if (removed)
+        {
+            setParam (p, "modWheelVibrato", 0);
+            for (int slot = 1; slot <= 16; ++slot)
+                if (const String source = "mod" + String (slot) + "Source"; p.apvts.getRawParameterValue (source)->load() == (float) bw::kModWheelSource)
+                    setParam (p, source.toRawUTF8(), 0);
+        }
+        p.prepareToPlay (rate, block);
+        settle (p);
+        std::vector<float> out;
+        AudioBuffer<float> buffer (2, block);
+        for (int start = 0; start < (int) rate * 2; start += block)
+        {
+            MidiBuffer midi;
+            if (start == 0)
+            {
+                midi.addEvent (MidiMessage::controllerEvent (1, 1, wheel), 0);
+                for (int note : { 48, 60 }) midi.addEvent (MidiMessage::noteOn (1, note, .8f), 0);
+            }
+            p.processBlock (buffer, midi);
+            for (int ch = 0; ch < 2; ++ch) out.insert (out.end(), buffer.getReadPointer (ch), buffer.getReadPointer (ch) + block);
+        }
+        return out;
+    };
+    const auto rest = render (0, false), up = render (127, false);
+    assert (rest == render (0, true));
+    double level = 0, peak = 0;
+    for (float x : rest) level += (double) x * x;
+    for (float x : up) { assert (std::isfinite (x)); peak = jmax (peak, (double) std::abs (x)); }
+    const double change = db (diffRms (rest, up)) - db (std::sqrt (level / (double) rest.size()));
+    WaveProcessor p;
+    p.loadFactoryPreset (index);
+    const float vibrato = p.apvts.getRawParameterValue ("modWheelVibrato")->load();
+    bool good = change > -30 && peak < .98;
+    if (category == "INIT") good = good && vibrato == 50 && preset.routes.empty();
+    if (category == "SFX" || category == "PLUCK") good = good && vibrato == 0; // struck sounds and effects do not waver
+    std::printf ("%-36s wheel: %-46s change %6.1f dB, peak %.3f %s\n", preset.name, preset.modWheel, change, peak, good ? "" : "<-- FAIL");
+    return good;
+}
+
 // Issues 26/27: granular and spectral factory presets.
-void checkEnginePresets()
+void checkEnginePresets (int part, int parts)
 {
     const auto& presets = bw::factoryPresets();
     std::vector<int> engines;
     for (int i = 0; i < (int) presets.size(); ++i)
         if (presets[(size_t) i].sample != nullptr) engines.push_back (i);
-    assert (engines.size() == 6);
+    assert (engines.size() == 10);
 
     const File tempDir = File::getSpecialLocation (File::tempDirectory).getChildFile ("borato-wave-engine-presets");
     tempDir.createDirectory();
-    for (int idx : engines)
+    for (size_t e = (size_t) part; e < engines.size(); e += (size_t) parts)
     {
+        const int idx = engines[e];
         const auto& preset = presets[(size_t) idx];
-        const bool spectral = String (preset.name).startsWith ("Spectral");
+        const bool spectral = std::any_of (preset.values.begin(), preset.values.end(),
+                                            [] (const auto& v) { return String (v.id) == "sampleMode" && v.value == 2; });
 
         // Rates x polyphony x velocity x macro extremes: finite, -1 dBFS headroom, bounded grains.
         const std::array<double, 3> rates { 44100, 48000, 96000 };
@@ -425,6 +477,7 @@ void checkEnginePresets()
                     && fromFile.spectralState() == WaveProcessor::SpectralState::ready);
     }
     tempDir.deleteRecursively();
+    if (part > 0) return;
 
     // Freeze holds still: with motion, LFO and effects off, the frozen level does not drift.
     for (int idx : engines)
@@ -465,7 +518,7 @@ void checkEnginePresets()
     for (int i = 0; i < 8; ++i) { MidiBuffer midi; p.processBlock (buffer, midi); }
     std::printf ("asset memory after warm-up %zu, after 100 swaps %zu\n", warm, p.assetMemoryBytes());
     assert (p.assetMemoryBytes() <= warm);
-    std::printf ("ok: 6 granular/spectral factory presets (rates, polyphony, macros, seed, portable state, freeze, 100 swaps)\n");
+    std::printf ("ok: 10 sample, granular and spectral factory presets (rates, polyphony, macros, seed, portable state, freeze, 100 swaps)\n");
 }
 }
 
@@ -481,9 +534,22 @@ int main (int argc, char** argv)
         checkSampleMultisamplePresets();
         return 0;
     }
+    // --part <i> <n>, last: only every n-th preset from i, so that n processes share the bank. Part 0 also runs
+    // the checks after it, except --sample. --engines and --wheel always run on their own.
+    const bool split = argc > 3 && String (argv[argc - 3]) == "--part";
+    const int part = split ? String (argv[argc - 2]).getIntValue() : 0, parts = split ? String (argv[argc - 1]).getIntValue() : 1;
+    assert (part >= 0 && part < parts);
+    if (split) argc -= 3;
     if (argc > 1 && String (argv[1]) == "--engines")
     {
-        checkEnginePresets();
+        checkEnginePresets (part, parts);
+        return 0;
+    }
+    if (argc > 1 && String (argv[1]) == "--wheel")
+    {
+        bool ok = true;
+        for (int i = part; i < (int) bw::factoryPresets().size(); i += parts) ok = checkModWheel (i) && ok;
+        assert (ok);
         return 0;
     }
     // --only <text>: run the bank checks for matching preset names only (fast tuning loop).
@@ -499,9 +565,9 @@ int main (int argc, char** argv)
     for (int i = 0; i < (int) presets.size(); ++i)
     {
         const auto& preset = presets[(size_t) i];
-        if (only.isNotEmpty() && ! String (preset.name).contains (only)) continue;
         assert (String (preset.name).isNotEmpty() && ! names.contains (preset.name));
         names.add (preset.name);
+        if (i % parts != part || (only.isNotEmpty() && ! String (preset.name).contains (only))) continue;
         assert (String (preset.category).isNotEmpty() && String (preset.tags).isNotEmpty() && String (preset.description).isNotEmpty());
         assert (preset.routes.size() <= 16 && preset.curve (0).valid() && preset.curve (1).valid());
         for (const auto& value : preset.values)
@@ -517,7 +583,7 @@ int main (int argc, char** argv)
             assert (route.destination >= 0 && route.destination < bw::kDestinations);
             assert (std::isfinite (route.amount) && std::abs (route.amount) <= 1);
             if (route.destination >= bw::kFirstGlobalDestination && route.destination < bw::kFirstGlobalDestination + bw::kGlobalDestinations)
-                assert (route.source >= 3 && route.source <= 6);
+                assert ((route.source >= 3 && route.source <= 6) || route.source == bw::kModWheelSource);
         }
         for (int m = 0; m < 4; ++m)
         {
@@ -526,6 +592,7 @@ int main (int argc, char** argv)
             for (const auto& route : preset.routes) routed |= route.source == m + 3 && route.amount != 0;
             if (String (preset.category) != "INIT") assert (routed);
         }
+        if (only.isNotEmpty()) ok = checkModWheel (i) && ok; // the whole bank runs as --wheel
         p.loadFactoryPreset (i);
         // Every preset is reachable and distinct: the state matches exactly this preset.
         assert (p.matchingFactoryPreset() == i);
@@ -553,9 +620,8 @@ int main (int argc, char** argv)
         std::fflush (stdout);
     }
     assert (ok);
-    if (only.isNotEmpty()) return 0;
-    checkSampleMultisamplePresets();
-    checkEnginePresets();
+    if (only.isNotEmpty() || part > 0) return 0;
+    if (! split) checkSampleMultisamplePresets();
 
     // Env 2 closes the filter during a Rubber Floor note: brightness falls after the attack.
     int rubber = -1;

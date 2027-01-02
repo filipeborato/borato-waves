@@ -126,6 +126,32 @@ private:
     float modLow = 0, modHigh = 0;
     juce::ParameterAttachment attachment;
 };
+// On-screen pitch or mod wheel. It shares its value with MIDI input, so it also follows the hardware wheel.
+class Wheel : public juce::Component, private juce::Timer
+{
+public:
+    enum class Kind { pitch, mod }; // pitch spans -1..1 and springs back to the centre; mod spans 0..1 and stays
+    Wheel (Kind, const juce::String& title, std::atomic<float>& value);
+    ~Wheel() override;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool) override;
+    void focusGained (FocusChangeType) override { repaint(); }
+    void focusLost (FocusChangeType) override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+private:
+    void move (float);
+    void letGo();
+    void timerCallback() override;
+    float lowest() const { return kind == Kind::pitch ? -1.0f : 0.0f; }
+    Kind kind;
+    std::atomic<float>& value;
+    float shown = 0, dragStart = 0;
+    bool dragging = false, held = false; // held: moved here and not yet let go
+};
 class Piano : public juce::Component, private juce::Timer
 {
 public:

@@ -118,18 +118,20 @@ int main (int argc, char** argv)
     p.setStateInformation (state.getData (), (int) state.getSize ());
     assert (p.userTable (0) == nullptr && p.matchingFactoryPreset () == -1);
 
-    int checked = 0;
+    int checked = 0, embedded = 0;
     for (int index = 0; index < (int) presets.size (); ++index)
     {
         const auto& preset = presets[(size_t) index];
         if (! String (preset.name).startsWith ("Atelier - ")) continue;
         ++checked;
         assert (preset.routes.size () <= 16 && preset.curve (0).valid () && preset.curve (1).valid ());
-        const auto& table = *preset.tables[0];
-        for (int f = 0; f < table.numFrames; ++f)
+        // A patch may play a built-in table instead of an embedded one.
+        const auto* table = preset.tables[0].get ();
+        embedded += table != nullptr;
+        for (int f = 0; table != nullptr && f < table->numFrames; ++f)
             for (int level = 0; level < bw::Wavetable::kLevels; ++level)
             {
-                const auto* cycle = table.ptr (f, level);
+                const auto* cycle = table->ptr (f, level);
                 double dc = 0;
                 for (int s = 0; s < bw::Wavetable::kSize; ++s)
                 {
@@ -211,6 +213,6 @@ int main (int argc, char** argv)
                      Decibels::gainToDecibels (worst), Decibels::gainToDecibels (wet.tail, -120.0));
         std::fflush (stdout);
     }
-    assert (checked == 12);
+    assert (checked == 12 && embedded == 11);
     std::printf ("ok: %d Atelier patches\n", checked);
 }
