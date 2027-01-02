@@ -1,4 +1,4 @@
-// One VST3 instrument in one process: plays a performance into a WAV file, or opens the editor to capture a state.
+// One VST3 instrument in one process: plays a performance into a WAV file.
 // bench.py starts it once per render, so a plugin that crashes or hangs costs only that render.
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cmath>
@@ -96,8 +96,18 @@ void restore (AudioPluginInstance& plugin, const File& file)
     plugin.setStateInformation (state.getData(), (int) state.getSize());
 }
 
+void saveComponentState (AudioPluginInstance& plugin, const File& file)
+{
+    MemoryBlock state, component;
+    plugin.getStateInformation (state);
+    const auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    const auto* element = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
+    if (element == nullptr || ! component.fromBase64Encoding (element->getAllSubText()) || ! file.replaceWithData (component.getData(), component.getSize()))
+        fail ("could not save the state the plugin loaded");
+}
+
 // Plays the performance and its tail; the result is not normalised.
-Take render (AudioPluginInstance& plugin, const std::vector<Event>& events, const Options& o)
+Take render (AudioPluginInstance& plugin, const std::vector<Event>& events, const Options& o, const File& loaded)
 {
     PlayHead head; head.bpm = o.bpm; head.rate = o.rate;
     plugin.setPlayHead (&head);
@@ -110,6 +120,7 @@ Take render (AudioPluginInstance& plugin, const std::vector<Event>& events, cons
         buffer.clear(); midi.clear(); plugin.processBlock (buffer, midi);
         MessageManager::getInstance()->runDispatchLoopUntil (10);
     }
+    if (loaded != File()) saveComponentState (plugin, loaded); // what the plugin made of the state it was given
     std::map<String, std::pair<AudioProcessorParameter*, float>> parameters; // with the value the preset gave it
     for (const auto& e : events)
         if (e.isParameter && parameters.count (e.name) == 0)
@@ -156,61 +167,6 @@ void writeWav (const File& file, const AudioBuffer<float>& audio, double rate)
                                                    .withSampleFormat (AudioFormatWriterOptions::SampleFormat::floatingPoint));
     if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples())) fail ("could not write " + file.getFullPathName());
 }
-
-// The plugin's own editor over a keyboard, playing through the default audio device, and a button to keep the sound.
-struct CaptureWindow : DocumentWindow
-{
-    struct Content : Component
-    {
-        Content (AudioPluginInstance& p, MidiKeyboardState& state) : editor (p.createEditorIfNeeded()), keys (state, MidiKeyboardComponent::horizontalKeyboard)
-        {
-            if (editor == nullptr) fail ("the plugin has no editor");
-            addAndMakeVisible (*editor); addAndMakeVisible (keys); addAndMakeVisible (keep);
-            keep.setButtonText ("Keep this preset");
-            setSize (jmax (600, editor->getWidth()), editor->getHeight() + 110);
-        }
-        void resized() override
-        {
-            auto area = getLocalBounds();
-            keep.setBounds (area.removeFromBottom (40).reduced (6)); keys.setBounds (area.removeFromBottom (70));
-        }
-        void childBoundsChanged (Component* c) override { if (c == editor.get()) setSize (jmax (600, editor->getWidth()), editor->getHeight() + 110); }
-        std::unique_ptr<AudioProcessorEditor> editor;
-        MidiKeyboardComponent keys;
-        TextButton keep;
-    };
-    CaptureWindow (AudioPluginInstance& p, MidiKeyboardState& state, const String& title) : DocumentWindow (title, Colours::darkgrey, closeButton)
-    {
-        setUsingNativeTitleBar (true);
-        auto* content = new Content (p, state);
-        content->keep.onClick = [this] { kept = done = true; };
-        setContentOwned (content, true);
-        centreWithSize (getWidth(), getHeight());
-        setVisible (true);
-    }
-    void closeButtonPressed() override { done = true; }
-    bool done = false, kept = false;
-};
-
-bool capture (AudioPluginInstance& plugin, const String& title)
-{
-    AudioDeviceManager devices; AudioProcessorPlayer player; MidiKeyboardState keys;
-    devices.initialiseWithDefaultDevices (0, 2);
-    for (const auto& input : MidiInput::getAvailableDevices()) devices.setMidiInputDeviceEnabled (input.identifier, true);
-    player.setProcessor (&plugin);
-    devices.addAudioCallback (&player); devices.addMidiInputDeviceCallback ({}, &player);
-    keys.addListener (&player.getMidiMessageCollector());
-    bool kept = false;
-    {
-        CaptureWindow window (plugin, keys, title);
-        while (! window.done) MessageManager::getInstance()->runDispatchLoopUntil (50);
-        kept = window.kept;
-    }
-    keys.removeListener (&player.getMidiMessageCollector());
-    devices.removeMidiInputDeviceCallback ({}, &player); devices.removeAudioCallback (&player);
-    player.setProcessor (nullptr);
-    return kept;
-}
 }
 
 int main (int argc, char** argv)
@@ -228,9 +184,8 @@ int main (int argc, char** argv)
     const ArgumentList args (argc, argv);
    #endif
     auto option = [&] (const char* name, double fallback) { const auto v = args.getValueForOption (name); return v.isEmpty() ? fallback : v.getDoubleValue(); };
-    const auto mode = argc > 1 ? String (argv[1]) : String();
-    if ((mode != "render" && mode != "capture") || ! args.containsOption ("--plugin") || ! args.containsOption ("--events") || ! args.containsOption ("--out"))
-        fail ("usage: preset_bench_host render|capture --plugin=X.vst3 --events=performance.txt --out=sound.wav [--state=file] [--rate= --block= --bpm= --settle= --tail=]");
+    if (! args.containsOption ("--plugin") || ! args.containsOption ("--events") || ! args.containsOption ("--out"))
+        fail ("usage: preset_bench_host --plugin=X.vst3 --events=performance.txt --out=sound.wav [--state=file] [--loaded=file] [--rate= --block= --bpm= --settle= --tail=]");
     Options o;
     o.rate = option ("--rate", o.rate); o.block = (int) option ("--block", o.block); o.bpm = option ("--bpm", o.bpm);
     o.settle = option ("--settle", o.settle); o.tail = option ("--tail", o.tail);
@@ -240,16 +195,9 @@ int main (int argc, char** argv)
     PluginDescription description;
     auto plugin = load (fileArgument (args.getValueForOption ("--plugin")), o, description);
     const auto state = args.getValueForOption ("--state");
-    if (mode == "capture")
-    {
-        if (state.isEmpty()) fail ("capture needs --state");
-        if (! capture (*plugin, description.name + " - choose a preset")) { std::fprintf (stderr, "cancelled\n"); std::fflush (stderr); std::_Exit (3); }
-        MemoryBlock data; plugin->getStateInformation (data);
-        if (data.isEmpty() || ! fileArgument (state).replaceWithData (data.getData(), data.getSize())) fail ("could not save the state");
-    }
-    else if (state.isNotEmpty()) restore (*plugin, fileArgument (state));
+    if (state.isNotEmpty()) restore (*plugin, fileArgument (state));
 
-    const auto take = render (*plugin, events, o);
+    const auto take = render (*plugin, events, o, args.containsOption ("--loaded") ? fileArgument (args.getValueForOption ("--loaded")) : File());
     writeWav (fileArgument (args.getValueForOption ("--out")), take.audio, o.rate);
     std::printf ("{\"plugin\": %s, \"version\": %s, \"truncated\": %s}\n", JSON::toString (description.name).toRawUTF8(),
                  JSON::toString (description.version).toRawUTF8(), take.truncated ? "true" : "false");

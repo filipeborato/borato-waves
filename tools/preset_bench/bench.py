@@ -1,4 +1,4 @@
-"""Plays factory presets and captured references through their VST3s, and compares the results.
+"""Plays the factory presets of Borato Waves and Serum 2 through their VST3s, and compares the results.
 
 See README.md. Everything it writes stays under --work, which Git ignores.
 """
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-import listen, measure
+import listen, measure, serum, study
 from performances import RANGE, performances
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,10 +85,10 @@ def sha256(path):
 
 # ---- Rendering
 
-def run_host(host, mode, plugin, state, events, out, settings, timeout):
-    command = [*(host or [str(HOST)]), mode, f"--plugin={plugin}", f"--events={events}", f"--out={out}", *(f"--{k}={v}" for k, v in settings.items())]
+def run_host(host, plugin, state, events, out, settings, timeout):
+    command = [*(host or [str(HOST)]), f"--plugin={plugin}", f"--events={events}", f"--out={out}", *(f"--{k}={v}" for k, v in settings.items())]
     if state:
-        command.append(f"--state={state}")
+        command += [f"--state={state}", f"--loaded={out}.loaded"]
     try:
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -124,11 +124,20 @@ def render(jobs, renders, host=None, timeout=180, only=None, settings=None, work
             stale.unlink(missing_ok=True)
         events = folder / f"{name}.txt"
         events.write_text(performance["events"], encoding="utf-8")
-        loaded, error = run_host(host, "render", job.plugin, job.state, events, wav, settings, timeout)
+        loaded, error = run_host(host, job.plugin, job.state, events, wav, settings, timeout)
         try:
             audio, rate = read_wav(wav) if not error else (None, 0)
         except (OSError, ValueError, KeyError, struct.error) as e:
             error = f"unreadable output: {e}"
+        loaded_state = Path(f"{wav}.loaded")
+        if not error and job.state and job.state.suffix == ".serum":  # made from a preset file, which may name a missing table or sample
+            try:
+                gone = serum.lost(serum.unpack(job.state.read_bytes())[1], serum.unpack(loaded_state.read_bytes())[1])
+            except Exception as e:  # whatever is wrong with what the plugin returned, the other renders go on
+                gone = [f"unreadable state, {e}"]
+            if gone:
+                error = "not loaded as written: " + ", ".join(gone[:5]) + (f" and {len(gone) - 5} more" if len(gone) > 5 else "")
+        loaded_state.unlink(missing_ok=True)
         if not error:
             loud = measure.loudness(audio, rate)
             if loud < -70:
@@ -187,52 +196,24 @@ def borato_jobs(states, take="borato", names=None, categories=None):
             if e["category"] != "INIT" and (not names or e["name"] in names) and (not categories or title(e["category"]) in categories)]
 
 
-def references(work):
-    return [{**r, "state": work / "states/serum" / r["category"] / f"{r['name']}.state"} for r in
-            (json.loads(REFERENCES.read_text(encoding="utf-8")) if REFERENCES.exists() else [])]
+def references():
+    return json.loads(REFERENCES.read_text(encoding="utf-8")) if REFERENCES.exists() else []
 
 
-def held_back(work):
-    return {(r["category"], r["name"]) for r in references(work) if r["reserved"]}
+def held_back():
+    return {(r["category"], r["name"]) for r in references() if r["reserved"]}
 
 
-# ---- Capturing a reference
-
-def with_reference(known, name, category):
-    """Adds a reference. A third of each category waits for the final check, and stays so when captured again."""
-    if any((r["name"], r["category"]) == (name, category) for r in known):
-        return known
-    count = sum(r["category"] == category for r in known)
-    return sorted([*known, {"name": name, "category": category, "reserved": count % 3 == 1}], key=lambda r: (r["category"], r["name"]))
-
-
-def capture(work, name, category):
-    """Opens Serum's editor, keeps the chosen preset's state, and accepts it only if a fresh process sounds the same."""
-    folder = work / "capture"
-    folder.mkdir(parents=True, exist_ok=True)
-    state, events, heard = folder / "new.state", folder / "notes.txt", folder / "heard.wav"
-    state.unlink(missing_ok=True)
-    events.write_text(performances(category)["notes"]["events"], encoding="utf-8")
-    print(f"Choose the preset in Serum and press 'Keep this preset'. It will be stored as {category} / {name}.")
-    _, error = run_host(None, "capture", PLUGINS["serum"], state, events, heard, SETTINGS, None)
-    if error:
-        return error
-    checks = [render([Job(f"check {i}", category, name, PLUGINS["serum"], state)], folder, only=["notes"])[0] for i in (1, 2)]
-    for record in checks:
-        if record["error"]:
-            return record["error"]
-    original, rate = read_wav(heard)
-    first, second = (read_wav(folder / f"check {i}" / category / name / "notes.wav")[0] for i in (1, 2))
-    own, moved = measure.distance(first, second, rate), measure.distance(original, first, rate)
-    # Fresh processes can match exactly while free LFOs had already moved on in the editor, hence the 1 dB.
-    if moved > max(1.0, 2 * own):
-        return f"the restored sound differs by {moved:.1f} dB, while two renders of it differ by {own:.1f} dB"
-    target = work / "states/serum" / category / f"{name}.state"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    state.replace(target)
-    write_json(REFERENCES, with_reference([{k: r[k] for k in ("name", "category", "reserved")} for r in references(work)], name, category))
-    print(f"Kept. The restored sound differs by {moved:.2f} dB; two renders of it differ by {own:.2f} dB.")
-    return None
+def serum_jobs(work, take="serum", names=None, categories=None):
+    files, jobs = {(p.category, p.name): p.path for p in study.factory()}, []
+    for r in references():
+        key = r["category"], r["name"]
+        if key in files and (not names or r["name"] in names) and (not categories or r["category"] in categories):
+            state = work / "states/serum" / r["category"] / f"{r['name']}.serum"
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_bytes(serum.state(files[key]))
+            jobs.append(Job(take, *key, PLUGINS["serum"], state))
+    return jobs
 
 
 # ---- Report
@@ -253,22 +234,22 @@ def load_presets(renders, take, categories=None):
     return found
 
 
-def report(work, take, reference, categories=None, final=False):
+def report(work, take, categories=None, final=False):
     renders = work / "renders"
     presets = load_presets(renders, take, categories)
     if not presets:
         sys.exit(f"nothing rendered for '{take}'")
-    reserved = held_back(work)
+    learned = study.rows(work)
     measured = {key: measure.measure(*value[:3]) for key, value in presets.items()}
     ranges, counts = {}, {}
     for category in sorted({c for c, _ in presets}):
-        values = [measure.measure(*v[:3]) for key, v in load_presets(renders, reference, [category]).items() if (key in reserved) == final]
-        ranges[category], counts[category] = measure.expected(values, 3 if final else 5), len(values)
+        ranges[category] = study.ranges(learned, category, final)
+        counts[category] = sum(r["category"] == category and not r["error"] and r["reserved"] == final for r in learned)
     near, rate = {}, next(iter(presets.values()))[2]
     for category in ranges:  # a phrase is only comparable within its category
         near.update({(category, a): b for a, b in measure.nearest({p: v[0]["phrase"] for (c, p), v in presets.items() if c == category}, rate).items()})
 
-    lines = [f"# {take}, against {reference}", "", "Values outside the references' 10th to 90th percentile are a diagnosis, not a verdict.", ""]
+    lines = [f"# {take}, against Serum 2", "", "Values outside the references' 10th to 90th percentile are a diagnosis, not a verdict.", ""]
     for category, span in ranges.items():
         lines += [f"## {category}", "", f"{counts[category]} references." + ("" if span else f" At least {3 if final else 5} are needed for a range."), ""]
         for (c, preset), values in measured.items():
@@ -285,7 +266,7 @@ def report(work, take, reference, categories=None, final=False):
     folder = work / "reports"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{take}.md").write_text("\n".join(lines), encoding="utf-8")
-    (folder / f"{take}.json").write_text(json.dumps([{"take": take, "category": c, "preset": p, "state": presets[c, p][3], "values": v} for (c, p), v in measured.items()], indent=1), encoding="utf-8")
+    (folder / f"{take}.json").write_text(json.dumps([{"take": take, "category": c, "preset": p, "state": presets[c, p][3], "values": v, "outside": measure.outside(v, ranges[c])} for (c, p), v in measured.items()], indent=1), encoding="utf-8")
     print(folder / f"{take}.md")
 
 
@@ -294,7 +275,7 @@ def main():
     parser.add_argument("--work", type=Path, default=WORK)
     commands = parser.add_subparsers(dest="command", required=True)
     category = {"choices": list(RANGE), "metavar": "CATEGORY"}
-    c = commands.add_parser("render", help="render the factory bank or the captured references")
+    c = commands.add_parser("render", help="render the factory bank or the references from Serum")
     c.add_argument("what", choices=list(PLUGINS))
     c.add_argument("--name", action="append")
     c.add_argument("--category", action="append", **category)
@@ -303,12 +284,10 @@ def main():
     c.add_argument("--timeout", type=float, default=180)
     for key, value in SETTINGS.items():
         c.add_argument(f"--{key}", type=type(value), default=value)
-    c = commands.add_parser("capture", help="keep a Serum preset as a reference")
-    c.add_argument("name")
-    c.add_argument("--category", required=True, **category)
+    c = commands.add_parser("study", help="measure Serum's factory presets, read how they are built and weigh each technique")
+    c.add_argument("--workers", type=int, default=10)
     c = commands.add_parser("report", help="measure a take against the references")
     c.add_argument("take", nargs="?", default="borato")
-    c.add_argument("--against", default="serum")
     c.add_argument("--category", action="append", **category)
     c.add_argument("--final", action="store_true", help="use the references held back for the final check")
     c = commands.add_parser("listen", help="blind listening in the browser")
@@ -326,8 +305,7 @@ def main():
         if a.what == "borato":
             jobs = borato_jobs(export(a.work / "states/borato"), a.take or "borato", a.name, a.category)
         else:
-            jobs = [Job(a.take or "serum", r["category"], r["name"], PLUGINS["serum"], r["state"]) for r in references(a.work)
-                    if (not a.name or r["name"] in a.name) and (not a.category or r["category"] in a.category)]
+            jobs = serum_jobs(a.work, a.take or "serum", a.name, a.category)
         if not jobs:
             sys.exit("no preset matches")
         records = render(jobs, a.work / "renders", timeout=a.timeout, workers=a.workers, settings={k: getattr(a, k) for k in SETTINGS})
@@ -339,15 +317,12 @@ def main():
             print(f"FAILED {r['category']} / {r['preset']} / {r['performance']}: {r['error']}")
         print(f"{len(jobs)} presets, {len(failed)} failed renders")
         sys.exit(bool(failed))
-    if a.command == "capture":
-        if set(a.name) & set('<>:"/\\|?*'):
-            sys.exit('the name cannot contain < > : " / \\ | ? *')
-        error = capture(a.work, a.name, a.category)
-        sys.exit(f"Not kept: {error}" if error else 0)
+    if a.command == "study":
+        study.run(a.work, a.workers)
     if a.command == "report":
-        report(a.work, a.take, a.against, a.category, a.final)
+        report(a.work, a.take, a.category, a.final)
     if a.command == "listen":
-        listen.start(a.work, a.take or ["borato", "serum"], a.category, a.name, a.performance, a.resume, () if a.final else held_back(a.work))
+        listen.start(a.work, a.take or ["borato", "serum"], a.category, a.name, a.performance, a.resume, () if a.final else held_back())
     if a.command == "results":
         listen.results(a.work)
 

@@ -1,0 +1,352 @@
+[
+ {
+  "name": "BA - Dual MG Bass",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Funk Me Electric",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Goa Pepper",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Korgan",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Modulated Eel",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Morpheus",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Oscars",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Space Marine",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - Sub Sustain - Low",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - TalkBass",
+  "category": "Bass",
+  "reserved": false
+ },
+ {
+  "name": "BA - 303 Mini",
+  "category": "Bass",
+  "reserved": true
+ },
+ {
+  "name": "BA - Donk",
+  "category": "Bass",
+  "reserved": true
+ },
+ {
+  "name": "BA - Master Reese Theatre",
+  "category": "Bass",
+  "reserved": true
+ },
+ {
+  "name": "BA - Versatile",
+  "category": "Bass",
+  "reserved": true
+ },
+ {
+  "name": "LD - Crunchwave",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Defender",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Echo Echo",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Gritty Donk",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Pianofy",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Punked Out",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Sawblade Rush",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Silk",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Super Phonk",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Vintage Octaves",
+  "category": "Lead",
+  "reserved": false
+ },
+ {
+  "name": "LD - Brutal",
+  "category": "Lead",
+  "reserved": true
+ },
+ {
+  "name": "LD - Classic Techno Lead",
+  "category": "Lead",
+  "reserved": true
+ },
+ {
+  "name": "LD - Soul Swagger",
+  "category": "Lead",
+  "reserved": true
+ },
+ {
+  "name": "LD - Synth Lead",
+  "category": "Lead",
+  "reserved": true
+ },
+ {
+  "name": "PD - Amorphic",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Bright Laser Pad",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Classic Analog",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - CreepySoundscapePad",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Crystal Strings",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Dark Shuffle Motion",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Euphoric",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Morphorama",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Quantize",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Sinessss",
+  "category": "Pad",
+  "reserved": false
+ },
+ {
+  "name": "PD - Blessings of Peace",
+  "category": "Pad",
+  "reserved": true
+ },
+ {
+  "name": "PD - String Machine - Serilina",
+  "category": "Pad",
+  "reserved": true
+ },
+ {
+  "name": "PD - Textured Aura",
+  "category": "Pad",
+  "reserved": true
+ },
+ {
+  "name": "PD - Vocaloid",
+  "category": "Pad",
+  "reserved": true
+ },
+ {
+  "name": "PL - Acoustic Sympathy",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - ChillerTranceSynth",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Dark Room",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Daydream Telecaster",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Glowing Pluck",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Moon Sailor",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Physical Modelled Pluckbox",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Poppy Pluck",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Resonant Pluck",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Zither Space Meditation",
+  "category": "Pluck",
+  "reserved": false
+ },
+ {
+  "name": "PL - Faithless",
+  "category": "Pluck",
+  "reserved": true
+ },
+ {
+  "name": "PL - High Drive",
+  "category": "Pluck",
+  "reserved": true
+ },
+ {
+  "name": "PL - Membrane Harp",
+  "category": "Pluck",
+  "reserved": true
+ },
+ {
+  "name": "PL - Plucky Guitar",
+  "category": "Pluck",
+  "reserved": true
+ },
+ {
+  "name": "EP - Ballad FM EP",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "EP - Time Capsule",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - Color Chords",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - Delight",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - Echoes Of The Past",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - Harpsichord",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - Sonder",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "KY - The Magic Keys",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "PN - Piano Dance",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "PN - Piano Upright",
+  "category": "Keys",
+  "reserved": false
+ },
+ {
+  "name": "EP - FM Piano",
+  "category": "Keys",
+  "reserved": true
+ },
+ {
+  "name": "EP - Gentle DX Synth Keys",
+  "category": "Keys",
+  "reserved": true
+ },
+ {
+  "name": "KY - Additive",
+  "category": "Keys",
+  "reserved": true
+ },
+ {
+  "name": "KY - Entropy",
+  "category": "Keys",
+  "reserved": true
+ }
+]

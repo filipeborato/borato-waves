@@ -86,7 +86,10 @@ def thirds(audio, rate):
 def distance(a, b, rate):
     """Mean difference between two sounds in third-octave bands, in dB, over the bands that matter in either."""
     size = min(len(a), len(b))
-    x, y = thirds(a[:size], rate), thirds(b[:size], rate)
+    return band_distance(thirds(a[:size], rate), thirds(b[:size], rate))
+
+
+def band_distance(x, y):
     floor = max(x.max(), y.max(), SILENCE) * 1e-5
     used = np.maximum(x, y) > floor
     return float(np.abs(db(np.maximum(x, floor)) - db(np.maximum(y, floor)))[used].mean()) if used.any() else 0.0
@@ -198,7 +201,9 @@ def measure(audio, marks, rate):
               "brightness_start_oct": float(np.median(starts)), "brightness_end_oct": float(np.median(ends)),
               **articulation(notes, rate, played), "tail_s": tail(audio["phrase"], rate, marks["phrase"][-1]["end"]),
               "movement_db": float(np.mean([movement(notes, rate, m) for m in played])),
-              "repeat_difference_db": repetition(audio["repeat"], rate, marks["repeat"]), **velocity(notes, rate, played)}
+              **velocity(notes, rate, played)}
+    if "repeat" in audio:
+        values["repeat_difference_db"] = repetition(audio["repeat"], rate, marks["repeat"])
     for name in ("wheel", "macros"):
         if name in audio:
             values.update(controls(audio[name], rate, marks[name]))
