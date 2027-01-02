@@ -397,20 +397,22 @@ bool checkModWheel (int index)
 }
 
 // Issues 26/27: granular and spectral factory presets.
-void checkEnginePresets()
+void checkEnginePresets (int part, int parts)
 {
     const auto& presets = bw::factoryPresets();
     std::vector<int> engines;
     for (int i = 0; i < (int) presets.size(); ++i)
         if (presets[(size_t) i].sample != nullptr) engines.push_back (i);
-    assert (engines.size() == 6);
+    assert (engines.size() == 10);
 
     const File tempDir = File::getSpecialLocation (File::tempDirectory).getChildFile ("borato-wave-engine-presets");
     tempDir.createDirectory();
-    for (int idx : engines)
+    for (size_t e = (size_t) part; e < engines.size(); e += (size_t) parts)
     {
+        const int idx = engines[e];
         const auto& preset = presets[(size_t) idx];
-        const bool spectral = String (preset.name).startsWith ("Spectral");
+        const bool spectral = std::any_of (preset.values.begin(), preset.values.end(),
+                                            [] (const auto& v) { return String (v.id) == "sampleMode" && v.value == 2; });
 
         // Rates x polyphony x velocity x macro extremes: finite, -1 dBFS headroom, bounded grains.
         const std::array<double, 3> rates { 44100, 48000, 96000 };
@@ -475,6 +477,7 @@ void checkEnginePresets()
                     && fromFile.spectralState() == WaveProcessor::SpectralState::ready);
     }
     tempDir.deleteRecursively();
+    if (part > 0) return;
 
     // Freeze holds still: with motion, LFO and effects off, the frozen level does not drift.
     for (int idx : engines)
@@ -515,7 +518,7 @@ void checkEnginePresets()
     for (int i = 0; i < 8; ++i) { MidiBuffer midi; p.processBlock (buffer, midi); }
     std::printf ("asset memory after warm-up %zu, after 100 swaps %zu\n", warm, p.assetMemoryBytes());
     assert (p.assetMemoryBytes() <= warm);
-    std::printf ("ok: 6 granular/spectral factory presets (rates, polyphony, macros, seed, portable state, freeze, 100 swaps)\n");
+    std::printf ("ok: 10 sample, granular and spectral factory presets (rates, polyphony, macros, seed, portable state, freeze, 100 swaps)\n");
 }
 }
 
@@ -531,17 +534,17 @@ int main (int argc, char** argv)
         checkSampleMultisamplePresets();
         return 0;
     }
-    if (argc > 1 && String (argv[1]) == "--engines")
-    {
-        checkEnginePresets();
-        return 0;
-    }
     // --part <i> <n>, last: only every n-th preset from i, so that n processes share the bank. Part 0 also runs
-    // the checks after it, except the two that --sample and --engines run on their own.
+    // the checks after it, except --sample. --engines and --wheel always run on their own.
     const bool split = argc > 3 && String (argv[argc - 3]) == "--part";
     const int part = split ? String (argv[argc - 2]).getIntValue() : 0, parts = split ? String (argv[argc - 1]).getIntValue() : 1;
     assert (part >= 0 && part < parts);
     if (split) argc -= 3;
+    if (argc > 1 && String (argv[1]) == "--engines")
+    {
+        checkEnginePresets (part, parts);
+        return 0;
+    }
     if (argc > 1 && String (argv[1]) == "--wheel")
     {
         bool ok = true;
@@ -618,11 +621,7 @@ int main (int argc, char** argv)
     }
     assert (ok);
     if (only.isNotEmpty() || part > 0) return 0;
-    if (! split)
-    {
-        checkSampleMultisamplePresets();
-        checkEnginePresets();
-    }
+    if (! split) checkSampleMultisamplePresets();
 
     // Env 2 closes the filter during a Rubber Floor note: brightness falls after the attack.
     int rubber = -1;

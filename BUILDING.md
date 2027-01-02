@@ -12,7 +12,7 @@ cmake --build build --config Debug --parallel 2
 ctest --test-dir build -C Debug --output-on-failure --parallel 1
 ```
 
-`BORATOWAVE_BUILD_BENCH` (default OFF) builds the local preset comparison tools described in `tools/preset_bench/README.md`. `BORATOWAVE_BUILD_TESTS` defaults to ON. Tests use assertions: run Debug, not Release. All 14 executables are registered with CTest, plus `presets_wheel`, a second run of `test_presets`, with a 30-minute timeout per test. To run the bank faster, start `test_presets --part <i> <n>` for each i below n, `--sample` and `--engines` at the same time, each with its own TMP. On headless Linux use `xvfb-run --auto-servernum ctest --test-dir build --output-on-failure --parallel 1` after a Debug build. Run tests sequentially because some fixtures use shared temporary paths.
+`BORATOWAVE_BUILD_BENCH` (default OFF) builds the local preset comparison tools described in `tools/preset_bench/README.md`. `BORATOWAVE_BUILD_TESTS` defaults to ON. Tests use assertions: run Debug, not Release. All 14 executables are registered with CTest, plus `presets_wheel` and `presets_engines`, two more runs of `test_presets`, with a 30-minute timeout per test. To run the bank faster, start `test_presets --part <i> <n>` for each i below n, `--engines --part <i> <n>` likewise, and `--sample`, at the same time, each with its own TMP. On headless Linux use `xvfb-run --auto-servernum ctest --test-dir build --output-on-failure --parallel 1` after a Debug build. Run tests sequentially because some fixtures use shared temporary paths.
 
 To build without a local JUCE checkout:
 
